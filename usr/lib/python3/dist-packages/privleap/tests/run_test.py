@@ -25,11 +25,13 @@ import socket
 import time
 import signal
 import select
+import termios
 import pwd
+import pty
 from threading import Thread
 import re
 from pathlib import Path
-from typing import NoReturn, Tuple, IO
+from typing import NoReturn, Tuple, IO, Any, Optional
 from collections.abc import Callable
 
 from privleap.privleap import (
@@ -875,6 +877,8 @@ def leaprun_terminate_test(bogus: str) -> bool:
     Tests that leaprun sends a "TERMINATE" message when it receives SIGTERM.
     """
 
+    ret_val: bool = True
+
     if bogus != "":
         return False
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
@@ -891,18 +895,20 @@ def leaprun_terminate_test(bogus: str) -> bool:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
     ) as leaprun_proc:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
-        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
+        if isinstance(return_msg, PrivleapCommClientSignalMsg):
+            if not return_msg.signal_name == "test-act-free":
+                logging.error(
+                    "Unexpected signal action '%s' from leaprun!",
+                    return_msg.signal_name,
+                )
+                ret_val = False
+        else:
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
-            return False
-        if not return_msg.signal_name == "test-act-free":
-            logging.error(
-                "Unexpected signal action '%s' from leaprun!",
-                return_msg.signal_name,
-            )
-            return False
+            ret_val = False
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
         time.sleep(0.1)
         leaprun_proc.send_signal(signal.SIGTERM)
@@ -910,18 +916,24 @@ def leaprun_terminate_test(bogus: str) -> bool:
         return_msg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientTerminateMsg):
             logging.error("Did not get 'TERMINATE' message from leaprun!")
-            return False
+            ret_val = False
         leaprun_helper_teardown_fake_server(
             comm_session, comm_socket, "privleaptestone"
         )
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[0] != b"":
-            logging.error("leaprun stdout stream is not empty!")
-            return False
+            logging.error(
+                "leaprun stdout stream is not empty! Contents: '%s'",
+                leaprun_result[0],
+            )
+            ret_val = False
         if leaprun_result[1] != b"":
-            logging.error("leaprun stderr stream is not empty!")
-            return False
-    return True
+            logging.error(
+                "leaprun stderr stream is not empty! Contents: '%s'",
+                leaprun_result[1],
+            )
+            ret_val = False
+    return ret_val
 
 
 def leaprun_midaction_cutoff_test(bogus: str) -> bool:
@@ -1054,6 +1066,7 @@ def leaprun_unauth_after_trigger_test(bogus: str) -> bool:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
     ) as leaprun_proc:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
@@ -1423,6 +1436,7 @@ def leaprun_multi_trigger_test(bogus: str) -> bool:
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
     ) as leaprun_proc:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
@@ -1693,6 +1707,7 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
         stdin_file: IO[bytes] = os.fdopen(write_fd, "wb")
         stdin_file.write(b"abc\n")
+        stdin_file.flush()
         return_msg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientStdinMsg):
             logging.error("Did not get an 'STDIN' message from leaprun!")
@@ -1717,17 +1732,24 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
     return True
 
 
-def leaprun_stdin_devnull_test(bogus: str) -> bool:
+def leaprun_stdin_end_test(mode: str) -> bool:
     """
     Tests that leaprun sends an STDIN_DONE message after receiving a TRIGGER
-    message when stdin is /dev/null.
+    message when either:
+
+    * stdin is pre-closed, or
+    * stdin is /dev/null, or
+    * stdin is closed manually.
     """
 
-    if bogus != "":
-        return False
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
         "privleaptestone"
     )
+    stdin_mode: Any = None
+    if mode == "devnull":
+        stdin_mode = subprocess.DEVNULL
+    elif mode == "run_and_close":
+        stdin_mode = subprocess.PIPE
 
     with subprocess.Popen(
         [
@@ -1739,7 +1761,8 @@ def leaprun_stdin_devnull_test(bogus: str) -> bool:
             "cat-root",
         ],
         stdout=subprocess.PIPE,
-        stdin=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        stdin=stdin_mode,
     ) as leaprun_proc:
         comm_session: PrivleapSession = wait_and_get_session(comm_socket)
         return_msg: PrivleapMsg = comm_session.get_msg()
@@ -1753,6 +1776,9 @@ def leaprun_stdin_devnull_test(bogus: str) -> bool:
             )
             return False
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
+        if mode == "run_and_close":
+            assert leaprun_proc.stdin is not None
+            leaprun_proc.stdin.close()
         return_msg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientStdinEndMsg):
             logging.error("Did not get an 'STDIN_END' message from leaprun!")
@@ -1762,6 +1788,277 @@ def leaprun_stdin_devnull_test(bogus: str) -> bool:
             logging.error("leaprun errored out during shutdown!")
             return False
     return True
+
+
+def read_pty_line(master_fd: int, timeout: float = 5.0) -> bytes:
+    """
+    Reads one newline-terminated line from a pty master using a bounded select
+    loop, normalizing CRNL to NL. Reads a byte at a time so nothing past the
+    first newline is consumed (a later read still sees it). Returns whatever
+    was read so far if no complete line arrives within the timeout, so a
+    stalled read fails the caller's assertion instead of blocking forever on a
+    non-blocking master fd. Stops on EOF or a closed slave (the master reports
+    EIO / POLLHUP) rather than raising or busy-spinning.
+    """
+
+    read_buf: bytes = b""
+    deadline: float = time.monotonic() + timeout
+    while b"\n" not in read_buf and time.monotonic() < deadline:
+        ready_list: list[int] = select.select([master_fd], [], [], 0.2)[0]
+        if master_fd not in ready_list:
+            continue
+        try:
+            chunk: bytes = os.read(master_fd, 1)
+        except BlockingIOError:
+            continue
+        except OSError:
+            ## Every slave fd is closed -- the master reports readable then
+            ## os.read raises EIO. Treat as end of input.
+            break
+        if chunk == b"":
+            ## EOF on the master.
+            break
+        read_buf += chunk
+    return read_buf.replace(b"\r\n", b"\n")
+
+
+def leaprun_pty_terminator_test(bogus: str) -> bool:
+    """
+    Test if a Ctrl+D sent to leaprun over a pty is interpreted by leaprun as
+    an EOF.
+    """
+
+    if bogus != "":
+        return False
+
+    master_pty: int
+    slave_pty: int
+    master_pty, slave_pty = pty.openpty()
+    ## Disable terminal echo so bytes written to the master are not echoed back
+    ## and mixed with leaprun's own stdout. Canonical mode is kept so the Ctrl+D
+    ## sent below is interpreted as EOF.
+    pty_attrs: list[Any] = termios.tcgetattr(slave_pty)
+    pty_attrs[3] &= ~termios.ECHO
+    termios.tcsetattr(slave_pty, termios.TCSANOW, pty_attrs)
+    # pylint: disable=consider-using-with
+    master_pty_file: IO[bytes] = os.fdopen(master_pty, "r+b", buffering=0)
+
+    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
+        "privleaptestone"
+    )
+    comm_session: Optional[PrivleapSession] = None
+    leaprun_proc: subprocess.Popen[bytes] = subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "--test",
+            "cat-root",
+        ],
+        stdout=slave_pty,
+        stderr=slave_pty,
+        stdin=slave_pty,
+    )
+    ## Drop the parent's copy of the slave so only leaprun holds it; the master
+    ## then sees EOF when leaprun exits, and the fd does not leak.
+    os.close(slave_pty)
+    try:
+        comm_session = wait_and_get_session(comm_socket)
+        return_msg: PrivleapMsg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
+            logging.error("Did not get a 'SIGNAL' message from leaprun!")
+            return False
+        if not return_msg.signal_name == "cat-root":
+            logging.error(
+                "Unexpected signal action '%s' from leaprun!",
+                return_msg.signal_name,
+            )
+            return False
+        comm_session.send_msg(PrivleapCommServerTriggerMsg())
+        os.set_blocking(master_pty, False)
+        master_pty_file.write(b"abc\n")
+        master_pty_file.flush()
+        return_msg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientStdinMsg):
+            logging.error("Did not get an 'STDIN' message from leaprun!")
+            return False
+        if return_msg.stdin_bytes != b"abc\n":
+            logging.error("Incorrect 'STDIN' message from leaprun!")
+            return False
+        comm_session.send_msg(PrivleapCommServerResultStdoutMsg(b"abc\n"))
+        ## Why the disabled echo (above) and the bounded read here matter: with
+        ## terminal echo on, the pty fed the written "abc\n" back to the master
+        ## as "abc\r\n", so this read picked up the echo instead of leaprun's
+        ## own stdout and never matched b"abc\n". The mismatch took the
+        ## 'return False' path while leaprun was still running, and the test
+        ## never tore the fake server down, so the final wait() blocked forever
+        ## on a leaprun that never got the signal to exit -- the deadlock. Echo
+        ## off makes the read see leaprun's real stdout, read_pty_line() bounds
+        ## the wait, and the finally below always tears the server down so
+        ## leaprun exits on every path.
+        read_bytes: bytes = read_pty_line(master_pty)
+        if read_bytes != b"abc\n":
+            logging.error("leaprun did not print stdout properly!")
+            return False
+        master_pty_file.write(b"\x04")
+        master_pty_file.flush()
+        return_msg = comm_session.get_msg()
+        if not isinstance(return_msg, PrivleapCommClientStdinEndMsg):
+            logging.error("Did not get an 'STDIN_END' message from leaprun!")
+            return False
+        comm_session.send_msg(PrivleapCommServerResultExitcodeMsg(0))
+        if leaprun_proc.wait() != 0:
+            logging.error("leaprun errored out during shutdown!")
+            return False
+    finally:
+        ## Tear the fake server down on every path (the rest of the suite does
+        ## this inside its 'with' block; this test must too). Closing the comm
+        ## session breaks leaprun's IPC so it exits even after an early return
+        ## from a failed assertion. comm_socket is bound before the try, so
+        ## release it and unlink its path even when no session was established
+        ## (else the next test cannot rebind). Then reap leaprun: a bounded
+        ## wait, escalating to SIGTERM (which sudo relays to leaprun, unlike the
+        ## SIGKILL of kill()), so this test -- the one guarding against a pty
+        ## deadlock -- can itself never hang on or orphan leaprun.
+        if comm_session is not None:
+            leaprun_helper_teardown_fake_server(
+                comm_session, comm_socket, "privleaptestone"
+            )
+        else:
+            comm_socket.close()
+            os.unlink(
+                Path(
+                    PlTestGlobal.privleap_state_dir,
+                    "comm",
+                    str(pwd.getpwnam("privleaptestone").pw_uid),
+                )
+            )
+        try:
+            leaprun_proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            leaprun_proc.terminate()
+            leaprun_proc.wait()
+        master_pty_file.close()
+    return True
+
+
+def leaprun_echoback_test(bogus: str) -> bool:
+    """
+    Test if leaprun properly passes some short lines of text to and from an
+    action that echoes back input.
+    """
+
+    if bogus != "":
+        return False
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "cat-root",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+    ) as leaprun_proc:
+        assert leaprun_proc.stdin is not None
+        leaprun_proc.stdin.write(b"This is a line of text.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.write(b"This is another line.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.write(b"And this is a third.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.close()
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        if leaprun_result[0] == (
+            b"This is a line of text.\n"
+            b"This is another line.\n"
+            b"And this is a third.\n"
+        ):
+            return True
+    return False
+
+
+def leaprun_echoback_8k_test(bogus: str) -> bool:
+    """
+    Test if leaprun properly passes an 8 KiB block of bytes to and from an
+    action that echoes back input.
+    """
+
+    if bogus != "":
+        return False
+    with open("/dev/urandom", "rb") as randfile:
+        randblock: bytes = randfile.read(8192)
+    if len(randblock) != 8192:
+        logging.error("Could not read 8k random block from /dev/urandom!")
+        return False
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "cat-root",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+    ) as leaprun_proc:
+        assert leaprun_proc.stdin is not None
+        leaprun_proc.stdin.write(randblock)
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.close()
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        if leaprun_result[0] == randblock:
+            return True
+    return False
+
+
+def leaprun_stdin_ignored_test(bogus: str) -> bool:
+    """
+    Test if leaprun works properly when privleapd ignores stdin messages
+    from it.
+    """
+
+    if bogus != "":
+        return False
+    ret_val: bool = True
+
+    with subprocess.Popen(
+        [
+            "sudo",
+            "-u",
+            "privleaptestone",
+            "leaprun",
+            "cat-root-nostdin",
+        ],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+    ) as leaprun_proc:
+        assert leaprun_proc.stdin is not None
+        leaprun_proc.stdin.write(b"This is a line of text.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.close()
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        if leaprun_result[0] != b"":
+            logging.error(
+                "leaprun stdout stream is not empty! Contents: '%s'",
+                leaprun_result[0],
+            )
+            ret_val = False
+        if leaprun_result[1] != b"":
+            logging.error(
+                "leaprun stderr stream is not empty! Contents: '%s'",
+                leaprun_result[1],
+            )
+            ret_val = False
+        if leaprun_proc.returncode != 0:
+            logging.error("leaprun errored out during shutdown!")
+            ret_val = False
+    return ret_val
 
 
 def leaprun_filter_env_var_test_stdout(
@@ -2592,6 +2889,12 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     leaprun_assert_function(
+        leaprun_pty_terminator_test,
+        "",
+        "Leaprun pty terminator test",
+    )
+    ## ---
+    leaprun_assert_function(
         leaprun_server_late_cutoff_test, "", "Leaprun server late cutoff test"
     )
     ## ---
@@ -2696,13 +2999,41 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     leaprun_assert_function(
-        leaprun_stdin_devnull_test,
+        leaprun_stdin_end_test,
         "",
+        "Leaprun stdin pre-closed test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_stdin_end_test,
+        "devnull",
         "Leaprun stdin /dev/null test",
     )
     ## ---
+    leaprun_assert_function(
+        leaprun_stdin_end_test,
+        "run_and_close",
+        "Leaprun run and close stdin test",
+    )
+    ## ---
     start_privleapd_subprocess([])
-    ## TODO: Put function tests that benefit from a running privleapd here.
+    leaprun_assert_function(
+        leaprun_echoback_test,
+        "",
+        "Leaprun echoback test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_echoback_8k_test,
+        "",
+        "Leaprun echoback 8k test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_stdin_ignored_test,
+        "",
+        "Leaprun stdin ignored test",
+    )
     ## ---
 
     logging.info(
