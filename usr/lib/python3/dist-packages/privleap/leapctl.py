@@ -274,7 +274,8 @@ def main() -> NoReturn:
             if control_action != "--destroy":
                 generic_error(
                     f"Specified account {repr(control_user_id)} does "
-                    + "not exist."
+                    + "not exist.",
+                    2,
                 )
         else:
             control_user_id = str(control_user_struct.pw_name)
