@@ -1389,7 +1389,11 @@ class PrivleapCommon:
                 return True
         elif validate_type is PrivleapValidateType.USER_GROUP_UID:
             if PrivleapCommon.uid_regex.match(id_string):
-                return True
+                ## uid_regex matches digits only; reject values outside the
+                ## 32-bit uid_t range. 4294967295 is (uid_t)-1 / INVALID_UID
+                ## and must never be accepted as a real account -- not even if
+                ## a crafted passwd entry resolves it via getpwuid.
+                return int(id_string) <= 4294967294
         elif validate_type is PrivleapValidateType.CONFIG_FILE:
             if PrivleapCommon.config_file_regex.match(id_string):
                 return True
@@ -1590,17 +1594,9 @@ class PrivleapCommon:
                         elif PrivleapCommon.validate_id(
                             config_val,
                             PrivleapValidateType.USER_GROUP_NAME,
-                        ) or (
-                            PrivleapCommon.validate_id(
-                                config_val,
-                                PrivleapValidateType.USER_GROUP_UID,
-                            )
-                            ## validate_id(UID) only checks digits, not range.
-                            ## A value above uid_t max (4294967294; 4294967295
-                            ## is (uid_t)-1) can never resolve to an account, so
-                            ## it is garbage, not a deferred not-yet-created
-                            ## one, and must fall through to the fatal branch.
-                            and int(config_val) <= 4294967294
+                        ) or PrivleapCommon.validate_id(
+                            config_val,
+                            PrivleapValidateType.USER_GROUP_UID,
                         ):
                             ## Syntactically valid name/UID, but the account
                             ## does not exist yet at parse time: a package's
