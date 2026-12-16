@@ -1373,6 +1373,19 @@ class PrivleapCommon:
     }
 
     @staticmethod
+    def id_in_range(value: int) -> bool:
+        """
+        True only for a valid 32-bit uid_t/gid_t. 4294967295 is (uid_t)-1 /
+        INVALID_UID and must never be accepted as a real account; negatives
+        (how CPython surfaces (uid_t)-1 from a crafted passwd/group entry) and
+        values past the 32-bit range are rejected too. os.chown() reads -1 as
+        "leave owner unchanged", so a -1 slipping through silently leaves a
+        socket root-owned -- the invariant this enforces.
+        """
+
+        return 0 <= value <= 4294967294
+
+    @staticmethod
     def validate_id(
         id_string: str, validate_type: PrivleapValidateType
     ) -> bool:
@@ -1389,11 +1402,9 @@ class PrivleapCommon:
                 return True
         elif validate_type is PrivleapValidateType.USER_GROUP_UID:
             if PrivleapCommon.uid_regex.match(id_string):
-                ## uid_regex matches digits only; reject values outside the
-                ## 32-bit uid_t range. 4294967295 is (uid_t)-1 / INVALID_UID
-                ## and must never be accepted as a real account -- not even if
-                ## a crafted passwd entry resolves it via getpwuid.
-                return int(id_string) <= 4294967294
+                ## uid_regex matches digits only; range-check so a value past
+                ## uid_t max cannot pass as a valid UID.
+                return PrivleapCommon.id_in_range(int(id_string))
         elif validate_type is PrivleapValidateType.CONFIG_FILE:
             if PrivleapCommon.config_file_regex.match(id_string):
                 return True
@@ -1877,10 +1888,21 @@ class PrivleapCommon:
                 except Exception:
                     return None
         else:  ## isinstance(user_id, int)
+            if not PrivleapCommon.id_in_range(user_id):
+                return None
             try:
                 user_info = pwd.getpwuid(user_id)
             except Exception:
                 return None
+
+        ## A crafted passwd entry can resolve -- by name or by uid -- to a
+        ## struct whose pw_uid/pw_gid is (uid_t)-1; reject it so os.chown()
+        ## never silently leaves a socket root-owned.
+        if user_info is not None and not (
+            PrivleapCommon.id_in_range(user_info.pw_uid)
+            and PrivleapCommon.id_in_range(user_info.pw_gid)
+        ):
+            return None
 
         return user_info
 
@@ -1910,10 +1932,18 @@ class PrivleapCommon:
                 except Exception:
                     return None
         else:  ## isinstance(group_id, int)
+            if not PrivleapCommon.id_in_range(group_id):
+                return None
             try:
                 group_info = grp.getgrgid(group_id)
             except Exception:
                 return None
+
+        ## Reject a resolved group carrying (gid_t)-1 (see normalize_user_id).
+        if group_info is not None and not PrivleapCommon.id_in_range(
+            group_info.gr_gid
+        ):
+            return None
 
         return group_info
 
