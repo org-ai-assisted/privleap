@@ -150,18 +150,21 @@ except Exception:
     sys.exit(255)
 
 def warn_teardown(step: str) -> None:
-    ## The warning must never itself abort the exit or corrupt the action's
-    ## stdout: skip it when stderr is closed (sys.stderr is None, which would
-    ## make print() write to stdout) and swallow a write error (e.g. a
-    ## BrokenPipeError when the reader has already gone away).
-    if sys.stderr is None:
-        return
+    ## Best-effort warning written straight to fd 2 with os.write, NOT
+    ## print(file=sys.stderr). This sidesteps Python's stderr object entirely,
+    ## so a closed, replaced or absent stream can neither defer a flush error
+    ## onto the process exit code at interpreter shutdown (the buffered-stderr
+    ## "exit 120" case without -u) nor raise ValueError on a closed wrapper, and
+    ## a None sys.stderr cannot silently redirect the warning onto the action's
+    ## stdout. An unwritable fd 2 (closed, or a pipe whose reader is gone) just
+    ## raises OSError, which is swallowed -- forwarding the action's real exit
+    ## code is what matters, and it happens regardless.
+    message: bytes = (
+        f"privleap shim: PAM {step} failed after the action ran; "
+        "forwarding the action's exit code.\n"
+    ).encode()
     try:
-        print(
-            f"privleap shim: PAM {step} failed after the action ran; "
-            "forwarding the action's exit code.",
-            file=sys.stderr,
-        )
+        os.write(2, message)
     except OSError:
         pass
 
