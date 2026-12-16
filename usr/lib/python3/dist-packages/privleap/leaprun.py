@@ -579,6 +579,11 @@ def main() -> NoReturn:
             LeaprunGlobal.test_mode = True
         elif (arg == "--") and not end_of_options:
             end_of_options = True
+        elif arg.startswith("-") and not end_of_options:
+            ## An unrecognized option before "--" is a usage error (exit 2),
+            ## matching leaprun(8). An action name that begins with "-" must be
+            ## passed after "--" so it is not mistaken for an option.
+            generic_error(f"Unknown option {repr(arg)}!", 2)
         else:
             LeaprunGlobal.signal_name_list.append(arg)
 

@@ -2096,7 +2096,7 @@ def run_leaprun_tests() -> None:
     start_privleapd_subprocess([])
     leaprun_assert_command(
         ["leaprun", "test"],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_connection_failed,
     )
@@ -2109,7 +2109,7 @@ def run_leaprun_tests() -> None:
     stop_privleapd_subprocess()
     leaprun_assert_command(
         ["leaprun", "test-act-free"],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_connection_failed,
     )
@@ -2125,7 +2125,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-nonexistent",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_nonexistent_unauthorized,
     )
@@ -2135,7 +2135,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-userrestrict",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_userrestrict_unauthorized,
     )
@@ -2145,7 +2145,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-grouprestrict",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_grouprestrict_unauthorized,
     )
@@ -2322,7 +2322,7 @@ def run_leaprun_tests() -> None:
     )
     leaprun_assert_command(
         ["leaprun", "test-act-multiuser-permit"],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="bin",
         stderr_data=PlTestData.test_act_multiuser_permit_unauthorized,
     )
@@ -2350,7 +2350,7 @@ def run_leaprun_tests() -> None:
     )
     leaprun_assert_command(
         ["leaprun", "test-act-multigroup-permit"],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="bin",
         stderr_data=PlTestData.test_act_multigroup_permit_unauthorized,
     )
@@ -2387,7 +2387,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-multiuser-multigroup-permit",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="bin",
         stderr_data=PlTestData.test_act_multiuser_multigroup_permit_unauthorized,
     )
@@ -2540,7 +2540,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-added1",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_added1_unauthorized,
     )
@@ -2549,7 +2549,7 @@ def run_leaprun_tests() -> None:
             "leaprun",
             "test-act-added2",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_added2_unauthorized,
     )
@@ -2583,20 +2583,20 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         ["leaprun", "qwe123!@#"],
-        exit_code=1,
+        exit_code=2,
         setpriv_user="privleaptestone",
         stderr_data=b"ERROR: Signal name 'qwe123!@#' is invalid!\n",
     )
     # ---
     leaprun_assert_command(
         ["leaprun", "--user-override=qwerty", "test-act-multiuser-permit"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=b"ERROR: Account 'qwerty' does not exist!\n",
     )
     # ---
     leaprun_assert_command(
         ["leaprun", "--user-override=9999", "test-act-multiuser-permit"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=b"ERROR: Account '9999' does not exist!\n",
     )
     # ---
@@ -2629,7 +2629,7 @@ def run_leaprun_tests() -> None:
     # ---
     leaprun_assert_command(
         ["leaprun", "--user-override=bin", "test-act-multiuser-permit"],
-        exit_code=1,
+        exit_code=255,
         stderr_data=PlTestData.test_act_multiuser_permit_unauthorized,
     )
     # ---
@@ -2701,7 +2701,7 @@ def run_leaprun_tests() -> None:
             "--user-override-fakeroot-only",
             "test-act-multiuser-permit",
         ],
-        exit_code=1,
+        exit_code=255,
         stderr_data=PlTestData.test_act_multiuser_permit_unauthorized,
     )
     # ---
@@ -4964,7 +4964,7 @@ def run_privleapd_tests() -> None:
             "leaprun",
             "test-act-invalid",
         ],
-        exit_code=1,
+        exit_code=255,
         setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_invalid_unauthorized,
     )

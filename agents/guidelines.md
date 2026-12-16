@@ -104,4 +104,9 @@ Follows developer-meta-files `agents/exit-codes.md`. Do not re-litigate.
   connection failure stays `1` ON PURPOSE -- it is transient (privleapd not up
   yet) and `leapctl@.service` must RETRY it, so `1` is deliberately absent from
   `RestartPreventExitStatus`. Do NOT change leapctl's connect failure to 255.
-- **shim**: an action killed by signal N exits `128+N` (e.g. 137 for SIGKILL).
+- **shim**: an action killed by signal N exits `128+N` (e.g. 137 for SIGKILL). A
+  PAM teardown failure (`close_session` / `setcred`) AFTER the action ran does NOT
+  change the exit code -- the action's own status is forwarded and the teardown
+  failure is warned on stderr. Overwriting it with `255` would both discard the
+  action's real result (incl. success) and collide with leaprun's could-not-invoke
+  `255`. A PRE-run failure (the action never started) still exits `255`.

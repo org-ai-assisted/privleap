@@ -153,6 +153,15 @@ try:
     pam_obj.close_session(0)
     pam_obj.setcred(PAM.PAM_DELETE_CRED | PAM.PAM_SILENT)
 except Exception:
-    sys.exit(255)
+    ## The action already ran and exit_code holds its real status. A PAM
+    ## teardown failure here must not overwrite that with 255 -- doing so
+    ## discards the action's own exit code (including a success) and collides
+    ## with leaprun's 255 "could not invoke the action" sentinel. Warn on
+    ## stderr (forwarded to the caller) and still pass the action's code.
+    print(
+        "privleap shim: PAM session teardown failed after the action ran; "
+        "forwarding the action's exit code.",
+        file=sys.stderr,
+    )
 
 sys.exit(exit_code)
