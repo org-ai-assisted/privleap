@@ -2711,7 +2711,7 @@ def run_leaprun_tests() -> None:
             "--user-override-fakeroot-only",
             "test-act-multiuser-permit",
         ],
-        exit_code=1,
+        exit_code=2,
         stderr_data=PlTestData.user_override_fakeroot_only_invalid,
     )
     ## ---
