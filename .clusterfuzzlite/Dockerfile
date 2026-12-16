@@ -28,6 +28,14 @@ FROM gcr.io/oss-fuzz-base/base-builder-python@sha256:9dd557a4ba0e0cdfbeabc0bb115
 ## live integration line (master lags), matching every reusable-workflow caller.
 ## build.sh compiles the SAME atheris harnesses the in-process
 ## privleap-tests-fuzz-atheris lane runs.
+## A WARM local builder caches this clone by the RUN text, not the remote head,
+## so an advanced dist-ai@ai is picked up only on a cache-busting rebuild
+## (--no-cache, or a builder prune). CFLite CI builds COLD -- fresh runner, no
+## persisted layer cache -- so it always clones the current @ai; the staleness
+## is local-iteration only. Deliberately NOT force-busted via an ADD of the
+## branch ref: that busts only under BuildKit, and on every cold build (all of
+## CI) it adds a mandatory unauthenticated api.github.com fetch that can
+## rate-limit the fuzz build -- a new failure mode for a non-CI problem.
 RUN git clone --depth 1 --branch ai \
       https://github.com/org-ai-assisted/dist-ai "$SRC/dist-ai"
 
