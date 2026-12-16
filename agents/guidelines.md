@@ -74,3 +74,34 @@ The following bugs have been identified and fixed. Do not re-report them.
   are meant to be shell expressions.
 - **`pwd.getpwall()`** is a valid (if unusual) Python stdlib function that
   returns all password database entries. It is not a typo.
+- **A `failed` `leapctl@.service` unit for an undeclared disallowed account**
+  (Kicksecure/privleap#6) is BY DESIGN, not a bug to suppress. The failed unit
+  is a deliberate operator signal that an account tried to get a comm socket
+  and was refused; declare such an account under `[expected-disallowed-users]`
+  rather than hiding it with `SuccessExitStatus`. The restart LOOP is prevented
+  via `RestartPreventExitStatus` (2 and 3), but the failed state is kept.
+  WONTFIX per maintainer and Patrick.
+- **`AuthorizedUsers` / `AuthorizedGroups` resolved once at config-parse time**
+  (Kicksecure/privleap#7), cached as UIDs/GIDs. A name or group unresolvable at
+  parse is honored only after `leapctl --reload`. Intentional and documented in
+  `man privleap.conf.d`; consistent with how group membership is handled. Do
+  not re-propose per-call re-resolution. WONTFIX.
+
+## Exit-code contract
+
+Follows developer-meta-files `agents/exit-codes.md`. Do not re-litigate.
+
+- **leaprun** (Kicksecure/privleap#9): `255` = leaprun could not invoke the
+  action (connection, authorization, no comm socket, or protocol failure) --
+  deliberately distinct from the action's own forwarded exit code, following
+  ssh. A successfully run action's exit code is forwarded verbatim (including
+  `1`); a signal-killed action is `128+N`. Usage errors (unknown/illegal
+  option, malformed action name, nonexistent `--user-override` account) exit
+  `2`. In check mode (`-c`): `0` = all actions authorized, `1` = at least one is
+  not, `255` = could not perform the query. Do NOT collapse `255` back to a
+  generic `1` -- that reintroduces the connect-vs-action collision #9 fixed.
+- **leapctl**: usage error `2`; nonexistent user `2`; disallowed user `3`. A
+  connection failure stays `1` ON PURPOSE -- it is transient (privleapd not up
+  yet) and `leapctl@.service` must RETRY it, so `1` is deliberately absent from
+  `RestartPreventExitStatus`. Do NOT change leapctl's connect failure to 255.
+- **shim**: an action killed by signal N exits `128+N` (e.g. 137 for SIGKILL).
