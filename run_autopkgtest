@@ -74,7 +74,7 @@ Options:
 }
 
 run_autopkgtest() {
-  local arg stop_after_clean
+  local stop_after_clean
   stop_after_clean='false'
   delete_old_tarball='false'
   use_qemu='false'
