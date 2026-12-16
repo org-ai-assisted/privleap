@@ -262,6 +262,10 @@ def main() -> NoReturn:
         print_usage()
     if control_action == "--reload" and control_user_id is not None:
         print_usage()
+    if control_action in ("--create", "--destroy") and control_user_id is None:
+        ## A missing user operand is a usage error (exit 2), not an internal
+        ## assertion failure further down.
+        print_usage()
 
     if control_user_id is not None:
         control_user_struct: pwd.struct_passwd | None = (

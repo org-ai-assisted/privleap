@@ -124,13 +124,13 @@ leaprun [-c|--check] [--user-override=USER [--user-override-fakeroot-only]] \\
     cleanup_and_exit(2)
 
 
-def generic_error(error_msg: str) -> NoReturn:
+def generic_error(error_msg: str, exit_int: int = 1) -> NoReturn:
     """
     Prints an error, then cleans up and exits.
     """
 
     print(f"ERROR: {error_msg}", file=sys.stderr)
-    cleanup_and_exit(1)
+    cleanup_and_exit(exit_int)
 
 
 def unexpected_msg_error(comm_msg: PrivleapMsg) -> NoReturn:
@@ -573,9 +573,11 @@ def main() -> NoReturn:
         print_usage()
 
     if override_user_info is None and override_user_fakeroot_only:
+        ## Illegal option combination: a usage error (exit 2).
         generic_error(
             "'--user-override-fakeroot-only' is not legal without "
-            + "'--user-override=USER'!"
+            + "'--user-override=USER'!",
+            2,
         )
 
     if override_user_info is not None and (

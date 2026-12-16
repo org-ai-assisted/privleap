@@ -21,7 +21,11 @@ See privleap\-conf\.d(5)\.
 .SH "EXIT CODES"
 1: An error occurred while running or attempting to run the requested action\.
 .P
-When the requested action is run successfully, leaprun will pass through the exit code of the requested action\. This means that if one runs an action that exits 1, leaprun will also exit 1, even if leaprun itself encountered no issues\.
+2: Invalid command\-line usage\.
+.P
+When the requested action is run successfully, leaprun will pass through the exit code of the requested action\. This means that if one runs an action that exits 1, leaprun will also exit 1, even if leaprun itself encountered no issues\. An action killed by a signal is passed through as 128 plus the signal number (for example 137 for SIGKILL), matching shell convention\.
+.P
+If leaprun itself is interrupted by a signal, it exits 128 plus that signal number (130 for SIGINT, 143 for SIGTERM)\.
 .SH "EXAMPLES"
 Run an action \fBhello\-world\fR (assuming the action \fBhello\-world\fR is defined in privleap's configuration):
 .P

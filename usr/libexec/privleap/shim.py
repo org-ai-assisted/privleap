@@ -142,7 +142,10 @@ try:
     run_process.wait()
     exit_code = run_process.returncode
     if exit_code < 0:
-        exit_code = 1
+        ## Killed by a signal: report 128+signal per shell convention, so the
+        ## code privleapd passes to the client fits a byte and matches the
+        ## documented leaprun exit-code contract.
+        exit_code = 128 + (-exit_code)
 except Exception:
     sys.exit(255)
 
