@@ -1587,18 +1587,25 @@ class PrivleapCommon:
                                 persistent_uid_output_list.append(
                                     user_id_struct.pw_uid
                                 )
-                        else:
-                            ## A persistent-user account may not exist yet at
-                            ## parse time: a package's privleap conf is unpacked
-                            ## (and the conf.d trigger validates it) before the
-                            ## package's own postinst creates the account. Skip
-                            ## the entry with a warning rather than failing the
-                            ## whole parse: a fatal error here discards the
-                            ## entire config reload, dropping unrelated packages'
-                            ## valid actions too. Mirrors [allowed-users] below,
-                            ## which already skips a missing account. The
-                            ## persistent user takes effect on the next reload,
-                            ## once the account exists.
+                        elif PrivleapCommon.validate_id(
+                            config_val,
+                            PrivleapValidateType.USER_GROUP_NAME,
+                        ) or PrivleapCommon.validate_id(
+                            config_val,
+                            PrivleapValidateType.USER_GROUP_UID,
+                        ):
+                            ## Syntactically valid name/UID, but the account
+                            ## does not exist yet at parse time: a package's
+                            ## privleap conf is unpacked (and the conf.d
+                            ## trigger validates it) before the package's own
+                            ## postinst creates the account. Skip the entry
+                            ## with a warning rather than failing the whole
+                            ## parse: a fatal error here discards the entire
+                            ## config reload, dropping unrelated packages'
+                            ## valid actions too. Mirrors [allowed-users]
+                            ## below, which already skips a missing account.
+                            ## The persistent user takes effect on the next
+                            ## reload, once the account exists.
                             logging.warning(
                                 "%s:%s: persistent user account '%s' does not "
                                 "exist yet, skipping; takes effect on the next "
@@ -1606,6 +1613,17 @@ class PrivleapCommon:
                                 config_file,
                                 line_idx,
                                 config_val,
+                            )
+                        else:
+                            ## A syntactically invalid value can never resolve
+                            ## to an account, so it is not a not-yet-created
+                            ## account -- reject it fatally (as before the skip
+                            ## path existed) rather than silently dropping a
+                            ## malformed entry.
+                            return (
+                                f"{config_file}:{line_idx}:error:Persistent "
+                                f"user '{config_val}' is not a valid user "
+                                f"name or UID"
                             )
                     else:
                         return (
