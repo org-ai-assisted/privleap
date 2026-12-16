@@ -1588,10 +1588,24 @@ class PrivleapCommon:
                                     user_id_struct.pw_uid
                                 )
                         else:
-                            return (
-                                f"{config_file}:{line_idx}:error:"
-                                "Requested persistent user account "
-                                f"'{config_val}' does not exist"
+                            ## A persistent-user account may not exist yet at
+                            ## parse time: a package's privleap conf is unpacked
+                            ## (and the conf.d trigger validates it) before the
+                            ## package's own postinst creates the account. Skip
+                            ## the entry with a warning rather than failing the
+                            ## whole parse: a fatal error here discards the
+                            ## entire config reload, dropping unrelated packages'
+                            ## valid actions too. Mirrors [allowed-users] below,
+                            ## which already skips a missing account. The
+                            ## persistent user takes effect on the next reload,
+                            ## once the account exists.
+                            logging.warning(
+                                "%s:%s: persistent user account '%s' does not "
+                                "exist yet, skipping; takes effect on the next "
+                                "reload once the account exists",
+                                config_file,
+                                line_idx,
+                                config_val,
                             )
                     else:
                         return (
