@@ -1970,7 +1970,7 @@ def main() -> NoReturn:
                 "for usage info",
                 file=sys.stderr,
             )
-            sys.exit(1)
+            sys.exit(2)
 
     if PrivleapdGlobal.check_config_mode:
         if not parse_config_files():

@@ -602,7 +602,7 @@ def run_leapctl_tests() -> None:
     ## ---
     leapctl_assert_command(
         ["leapctl", "--create", "man"],
-        exit_code=2,
+        exit_code=3,
         stderr_data=PlTestData.man_socket_not_permitted,
     )
     ## ---
@@ -5651,13 +5651,13 @@ def run_privleapd_tests() -> None:
     ## ---
     privleapd_assert_command(
         ["/usr/bin/privleapd", "-z"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=PlTestData.privleapd_unrecognized_argument,
     )
     ## ---
     privleapd_assert_command(
         ["/usr/bin/privleapd", "\x1b[31mHi\x1b[m"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=PlTestData.privleapd_unrecognized_argument_escape,
     )
     ## ---
@@ -5930,7 +5930,7 @@ def run_privleapd_tests() -> None:
     ## ---
     privleapd_assert_command(
         ["leapctl", "--create", "privleaptesttwo"],
-        exit_code=2,
+        exit_code=3,
         stderr_data=PlTestData.privleaptesttwo_socket_not_permitted,
     )
     privleapd_assert_command(

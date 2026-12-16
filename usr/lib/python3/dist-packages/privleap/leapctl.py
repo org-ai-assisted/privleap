@@ -155,9 +155,11 @@ def handle_create_request(user_id: str) -> NoReturn:
             f"for account {repr(user_id)}!"
         )
     elif isinstance(control_msg, PrivleapControlServerDisallowedUserMsg):
+        ## Distinct from the usage-error code 2: a disallowed user is a policy
+        ## outcome, not a command-line error.
         generic_error(
             f"Account {repr(user_id)} is not permitted to have a comm socket!",
-            2,
+            3,
         )
     elif isinstance(
         control_msg, PrivleapControlServerExpectedDisallowedUserMsg
