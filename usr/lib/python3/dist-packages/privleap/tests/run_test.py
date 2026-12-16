@@ -45,8 +45,10 @@ from privleap.privleap import (
     PrivleapCommServerResultExitcodeMsg,
     PrivleapCommServerResultStderrMsg,
     PrivleapCommServerResultStdoutMsg,
-    PrivleapCommServerTriggerMsg,
+    PrivleapCommServerStdinFreeMsg,
+    PrivleapCommServerStdinFullMsg,
     PrivleapCommServerTriggerErrorMsg,
+    PrivleapCommServerTriggerMsg,
     PrivleapCommServerUnauthorizedMsg,
     PrivleapControlClientCreateMsg,
     PrivleapControlClientDestroyMsg,
@@ -76,6 +78,7 @@ from .run_test_util import (
     start_privleapd_subprocess,
     stop_privleapd_subprocess,
     write_privleap_test_config,
+    use_setpriv_maybe,
 )
 
 leapctl_asserts_passed: int = 0
@@ -188,9 +191,12 @@ def wait_and_get_session(listen_socket: PrivleapSocket) -> PrivleapSession:
         return listen_socket.get_session()
 
 
+# pylint: disable=too-many-arguments, too-many-positional-arguments
 def leapctl_assert_command(
     command_data: list[str],
     exit_code: int,
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
     stdout_data: bytes = b"",
     stderr_data: bytes = b"",
 ) -> None:
@@ -202,7 +208,12 @@ def leapctl_assert_command(
     global leapctl_asserts_passed
     global leapctl_asserts_failed
     if assert_command_result(
-        command_data, exit_code, stdout_data, stderr_data
+        command_data,
+        exit_code,
+        setpriv_user,
+        setpriv_group,
+        stdout_data,
+        stderr_data,
     ):
         logging.info("Assert passed: %s", command_data)
         leapctl_asserts_passed += 1
@@ -307,6 +318,7 @@ def leapctl_server_cutoff_test(bogus: str) -> bool:
             stderr=subprocess.PIPE,
         ) as leapctl_proc:
             control_session = wait_and_get_session(control_socket)
+            time.sleep(1)
             control_session.close_session()
             leapctl_result: Tuple[bytes, bytes] = leapctl_proc.communicate()
             if leapctl_result[1] == PlTestData.privleapd_invalid_response:
@@ -329,7 +341,7 @@ def run_leapctl_tests() -> None:
     start_privleapd_subprocess([])
     leapctl_assert_command(
         ["leapctl", "--create", "nonexistent"],
-        exit_code=1,
+        exit_code=2,
         stderr_data=PlTestData.specified_user_missing,
     )
     ## ---
@@ -461,14 +473,12 @@ def run_leapctl_tests() -> None:
     ## ---
     leapctl_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leapctl",
             "--create",
             "privleaptestone",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_connection_failed,
     )
     ## ---
@@ -652,9 +662,12 @@ def run_leapctl_tests() -> None:
     )
 
 
+# pylint: disable=too-many-arguments, too-many-positional-arguments
 def leaprun_assert_command(
     command_data: list[str],
     exit_code: int,
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
     stdout_data: bytes = b"",
     stderr_data: bytes = b"",
     filter_func: Callable[[bytes, bool], bytes] | None = None,
@@ -667,7 +680,13 @@ def leaprun_assert_command(
     global leaprun_asserts_passed
     global leaprun_asserts_failed
     if assert_command_result(
-        command_data, exit_code, stdout_data, stderr_data, filter_func
+        command_data,
+        exit_code,
+        setpriv_user,
+        setpriv_group,
+        stdout_data,
+        stderr_data,
+        filter_func,
     ):
         logging.info("Assert passed: %s", command_data)
         leaprun_asserts_passed += 1
@@ -742,14 +761,14 @@ def leaprun_server_invalid_msg_seq_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -779,14 +798,14 @@ def leaprun_server_late_cutoff_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -813,14 +832,14 @@ def leaprun_server_early_cutoff_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -846,17 +865,17 @@ def leaprun_server_early_cutoff_query_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-            "test-act-grouppermit-userrestrict",
-            "test-act-grouprestrict-userpermit",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+                "test-act-grouppermit-userrestrict",
+                "test-act-grouprestrict-userpermit",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -885,14 +904,14 @@ def leaprun_terminate_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
@@ -948,14 +967,14 @@ def leaprun_midaction_cutoff_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -997,15 +1016,15 @@ def leaprun_multi_unauthorized_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1056,14 +1075,14 @@ def leaprun_unauth_after_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
@@ -1083,10 +1102,12 @@ def leaprun_unauth_after_trigger_test(bogus: str) -> bool:
         comm_session.send_msg(
             PrivleapCommServerUnauthorizedMsg(["test-act-free"])
         )
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        ## Must be done after communicate() so that the client can send
+        ## STDIN_END after receiving TRIGGER.
         leaprun_helper_teardown_fake_server(
             comm_session, comm_socket, "privleaptestone"
         )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[1] != PlTestData.privleapd_unauth_after_trigger:
             logging.error(
                 "leaprun stderr stream contains unexpected data! '%s'",
@@ -1108,14 +1129,14 @@ def leaprun_auth_during_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1158,15 +1179,15 @@ def leaprun_multi_authorized_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1217,14 +1238,14 @@ def leaprun_access_check_end_during_exec_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1267,15 +1288,15 @@ def leaprun_access_check_end_before_results_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1323,15 +1344,15 @@ def leaprun_trigger_error_during_check_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1379,14 +1400,14 @@ def leaprun_trigger_error_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1426,14 +1447,14 @@ def leaprun_multi_trigger_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
@@ -1451,10 +1472,12 @@ def leaprun_multi_trigger_test(bogus: str) -> bool:
             return False
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        ## Must be done after communicate() so that the client can send
+        ## STDIN_END after receiving TRIGGER.
         leaprun_helper_teardown_fake_server(
             comm_session, comm_socket, "privleaptestone"
         )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[1] != PlTestData.privleapd_multi_trigger:
             logging.error(
                 "leaprun stderr stream contains unexpected data! '%s'",
@@ -1475,15 +1498,15 @@ def leaprun_trigger_during_check_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "--check",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "--check",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1517,26 +1540,45 @@ def leaprun_trigger_during_check_test(bogus: str) -> bool:
     return True
 
 
-def leaprun_result_stdout_before_trigger_test(bogus: str) -> bool:
+def leaprun_unexpected_msg_before_trigger_test(msg_type: str) -> bool:
     """
-    Tests how leaprun responds to receiving a 'RESULT_STDOUT' message before
-    receiving a 'TRIGGER' message.
+    Tests how leaprun responds to receiving a particular type of message
+    before receiving a 'TRIGGER' message.
     """
 
-    if bogus != "":
+    send_msg: PrivleapMsg
+    expect_stderr: bytes
+
+    if msg_type == "RESULT_STDOUT":
+        send_msg = PrivleapCommServerResultStdoutMsg(b"abc")
+        expect_stderr = PlTestData.privleapd_result_stdout_before_trigger
+    elif msg_type == "RESULT_STDERR":
+        send_msg = PrivleapCommServerResultStderrMsg(b"abc")
+        expect_stderr = PlTestData.privleapd_result_stderr_before_trigger
+    elif msg_type == "RESULT_EXITCODE":
+        send_msg = PrivleapCommServerResultExitcodeMsg(0)
+        expect_stderr = PlTestData.privleapd_result_exitcode_before_trigger
+    elif msg_type == "STDIN_FULL":
+        send_msg = PrivleapCommServerStdinFullMsg()
+        expect_stderr = PlTestData.privleapd_stdin_full_before_trigger
+    elif msg_type == "STDIN_FREE":
+        send_msg = PrivleapCommServerStdinFreeMsg()
+        expect_stderr = PlTestData.privleapd_stdin_free_before_trigger
+    else:
         return False
+
     comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-act-free",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -1551,114 +1593,12 @@ def leaprun_result_stdout_before_trigger_test(bogus: str) -> bool:
                 return_msg.signal_name,
             )
             return False
-        comm_session.send_msg(PrivleapCommServerResultStdoutMsg(b"abc"))
+        comm_session.send_msg(send_msg)
         leaprun_helper_teardown_fake_server(
             comm_session, comm_socket, "privleaptestone"
         )
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_stdout_before_trigger
-        ):
-            logging.error(
-                "leaprun stderr stream contains unexpected data! '%s'",
-                leaprun_result[1],
-            )
-            return False
-    return True
-
-
-def leaprun_result_stderr_before_trigger_test(bogus: str) -> bool:
-    """
-    Tests how leaprun responds to receiving a 'RESULT_STDERR' message before
-    receiving a 'TRIGGER' message.
-    """
-
-    if bogus != "":
-        return False
-    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
-        "privleaptestone"
-    )
-    with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as leaprun_proc:
-        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
-        return_msg: PrivleapMsg = comm_session.get_msg()
-        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
-            logging.error("Did not get a 'SIGNAL' message from leaprun!")
-            return False
-        if not return_msg.signal_name == "test-act-free":
-            logging.error(
-                "Unexpected signal action '%s' from leaprun!",
-                return_msg.signal_name,
-            )
-            return False
-        comm_session.send_msg(PrivleapCommServerResultStderrMsg(b"abc"))
-        leaprun_helper_teardown_fake_server(
-            comm_session, comm_socket, "privleaptestone"
-        )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_stderr_before_trigger
-        ):
-            logging.error(
-                "leaprun stderr stream contains unexpected data! '%s'",
-                leaprun_result[1],
-            )
-            return False
-    return True
-
-
-def leaprun_result_exitcode_before_trigger_test(bogus: str) -> bool:
-    """
-    Tests how leaprun responds to receiving a 'RESULT_EXITCODE' message before
-    receiving a 'TRIGGER' message.
-    """
-
-    if bogus != "":
-        return False
-    comm_socket: PrivleapSocket = leaprun_helper_setup_fake_server(
-        "privleaptestone"
-    )
-    with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "test-act-free",
-        ],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    ) as leaprun_proc:
-        comm_session: PrivleapSession = wait_and_get_session(comm_socket)
-        return_msg: PrivleapMsg = comm_session.get_msg()
-        if not isinstance(return_msg, PrivleapCommClientSignalMsg):
-            logging.error("Did not get a 'SIGNAL' message from leaprun!")
-            return False
-        if not return_msg.signal_name == "test-act-free":
-            logging.error(
-                "Unexpected signal action '%s' from leaprun!",
-                return_msg.signal_name,
-            )
-            return False
-        comm_session.send_msg(PrivleapCommServerResultExitcodeMsg(0))
-        leaprun_helper_teardown_fake_server(
-            comm_session, comm_socket, "privleaptestone"
-        )
-        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[1] != (
-            PlTestData.privleapd_result_exitcode_before_trigger
-        ):
+        if leaprun_result[1] != expect_stderr:
             logging.error(
                 "leaprun stderr stream contains unexpected data! '%s'",
                 leaprun_result[1],
@@ -1682,14 +1622,14 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
     write_fd: int
     read_fd, write_fd = os.pipe()
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "cat-root",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stdin=read_fd,
     ) as leaprun_proc:
@@ -1698,7 +1638,7 @@ def leaprun_stdin_nonblocking_test(bogus: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
@@ -1755,14 +1695,14 @@ def leaprun_stdin_end_test(mode: str) -> bool:
         stdin_mode = subprocess.PIPE
 
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "cat-root",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=stdin_mode,
@@ -1772,7 +1712,7 @@ def leaprun_stdin_end_test(mode: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
@@ -1821,14 +1761,14 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         "privleaptestone"
     )
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "--test",
-            "cat-root",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "--test",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=slave_pty,
         stderr=slave_pty,
         stdin=slave_pty,
@@ -1839,44 +1779,16 @@ def leaprun_pty_terminator_test(bogus: str) -> bool:
         if not isinstance(return_msg, PrivleapCommClientSignalMsg):
             logging.error("Did not get a 'SIGNAL' message from leaprun!")
             return False
-        if not return_msg.signal_name == "cat-root":
+        if not return_msg.signal_name == "test-cat-root":
             logging.error(
                 "Unexpected signal action '%s' from leaprun!",
                 return_msg.signal_name,
             )
             return False
         comm_session.send_msg(PrivleapCommServerTriggerMsg())
-        os.set_blocking(master_pty, False)
         master_pty_file.write(b"abc\n")
         master_pty_file.flush()
-        ## FIXME: This, SPECIFIC, line, is deadlocking:
-        return_msg = comm_session.get_msg() ## <--- THIS LINE
-        ## Based on extensive debugging, it appears the "abc\n" written above
-        ## is not triggering leaprun's epoll to notice any change, potentially
-        ## because the text isn't making it to leaprun at all. However, text
-        ## leaprun writes to the slave pty can be read by the parent.
-        ##
-        ## If you are an AI agent trying to fix this, assume that the specific
-        ## pointed-to line is the ONLY line that is deadlocking, and fix the
-        ## deadlock only for THAT specific line. Leave any other deadlocks
-        ## unresolved for a human to debug. Do not attempt to find or fix
-        ## other bugs at the same time. If the deadlock does not occur on your
-        ## end, leave a comment saying so directly below this comment, and
-        ## make no other changes.
-        ##
-        ## Note (AI agent, 2026-12-06, verified in a sandbox): this line is NOT
-        ## the deadlock, and abc\n DOES reach leaprun -- traced: leaprun
-        ## registers stdin after TRIGGER, reads b"abc\n", and forwards the STDIN
-        ## message, which this get_msg() returns normally. The hang is a race
-        ## below: the non-blocking master readline() races leaprun's stdout,
-        ## returns b"" (!= b"abc\r\n"), so the test takes "return False",
-        ## exiting the `with subprocess.Popen(...)` block; Popen.__exit__ then
-        ## calls leaprun_proc.wait() with no timeout, and leaprun is still alive
-        ## (the fake server is torn down only on the success path), so wait()
-        ## blocks forever. Fix (reliably green, independently reproduced): bound
-        ## the stdout read, add a timeout to wait_and_get_session, and wrap the
-        ## body in try/finally that always tears the fake server down and reaps
-        ## leaprun. Left unapplied per the instruction above.
+        return_msg = comm_session.get_msg()
         if not isinstance(return_msg, PrivleapCommClientStdinMsg):
             logging.error("Did not get an 'STDIN' message from leaprun!")
             return False
@@ -1914,13 +1826,13 @@ def leaprun_echoback_test(bogus: str) -> bool:
     if bogus != "":
         return False
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "cat-root",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
@@ -1932,7 +1844,6 @@ def leaprun_echoback_test(bogus: str) -> bool:
         leaprun_proc.stdin.flush()
         leaprun_proc.stdin.write(b"And this is a third.\n")
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[0] == (
             b"This is a line of text.\n"
@@ -1940,6 +1851,11 @@ def leaprun_echoback_test(bogus: str) -> bool:
             b"And this is a third.\n"
         ):
             return True
+        logging.error(
+            "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+            leaprun_result[0],
+            leaprun_result[1],
+        )
     return False
 
 
@@ -1951,30 +1867,34 @@ def leaprun_echoback_8k_test(bogus: str) -> bool:
 
     if bogus != "":
         return False
-    with open("/dev/urandom", "rb") as randfile:
-        randblock: bytes = randfile.read(8192)
-    if len(randblock) != 8192:
+    with open("/dev/urandom", "rb") as rand_file:
+        rand_block: bytes = rand_file.read(8192)
+    if len(rand_block) != 8192:
         logging.error("Could not read 8k random block from /dev/urandom!")
         return False
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "cat-root",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
     ) as leaprun_proc:
         assert leaprun_proc.stdin is not None
-        leaprun_proc.stdin.write(randblock)
+        leaprun_proc.stdin.write(rand_block)
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
-        if leaprun_result[0] == randblock:
+        if leaprun_result[0] == rand_block:
             return True
+        logging.error(
+            "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+            leaprun_result[0],
+            leaprun_result[1],
+        )
     return False
 
 
@@ -1989,13 +1909,13 @@ def leaprun_stdin_ignored_test(bogus: str) -> bool:
     ret_val: bool = True
 
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "cat-root-nostdin",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "test-cat-root-nostdin",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         stdin=subprocess.PIPE,
@@ -2003,7 +1923,6 @@ def leaprun_stdin_ignored_test(bogus: str) -> bool:
         assert leaprun_proc.stdin is not None
         leaprun_proc.stdin.write(b"This is a line of text.\n")
         leaprun_proc.stdin.flush()
-        leaprun_proc.stdin.close()
         leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
         if leaprun_result[0] != b"":
             logging.error(
@@ -2051,6 +1970,19 @@ def leaprun_filter_env_var_test_stdout(
                 stdout_part.startswith(b"COVERAGE_FILE="),
                 stdout_part.startswith(b"PYTHONPATH="),
                 stdout_part.startswith(b"SHLVL="),
+                stdout_part.startswith(b"ADT_NORMAL_USER="),
+                stdout_part.startswith(b"AUTOPKGTEST_NORMAL_USER="),
+                stdout_part.startswith(b"DBUS_SESSION_BUS_ADDRESS="),
+                stdout_part.startswith(b"INVOCATION_ID="),
+                stdout_part.startswith(b"MEMORY_PRESSURE_WATCH="),
+                stdout_part.startswith(b"MEMORY_PRESSURE_WRITE="),
+                stdout_part.startswith(b"SYSTEMD_EXEC_PID="),
+                stdout_part.startswith(b"TERM="),
+                stdout_part.startswith(b"XDG_RUNTIME_DIR="),
+                stdout_part.startswith(b"XDG_SESSION_CLASS="),
+                stdout_part.startswith(b"XDG_SESSION_ID="),
+                stdout_part.startswith(b"XDG_SESSION_TYPE="),
+                stdout_part.startswith(b"PRIVLEAP_TEST_ENV="),
             ]
         ):
             continue
@@ -2066,32 +1998,29 @@ def run_leaprun_tests() -> None:
 
     ## ---
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun"],
+        ["leaprun"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-free",
             "test-act-grouprestrict-userpermit",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun", "--check"],
+        ["leaprun", "--check"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "--check",
             "1",
@@ -2160,13 +2089,15 @@ def run_leaprun_tests() -> None:
             "64",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
     ## ---
     start_privleapd_subprocess([])
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun", "test"],
+        ["leaprun", "test"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_connection_failed,
     )
     ## ---
@@ -2177,8 +2108,9 @@ def run_leaprun_tests() -> None:
     )
     stop_privleapd_subprocess()
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun", "test-act-free"],
+        ["leaprun", "test-act-free"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_connection_failed,
     )
     ## ---
@@ -2190,73 +2122,61 @@ def run_leaprun_tests() -> None:
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-nonexistent",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_nonexistent_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-userrestrict",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_userrestrict_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-grouprestrict",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_grouprestrict_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-grouppermit-userrestrict",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-grouppermit-userrestrict\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-grouprestrict-userpermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-grouprestrict-userpermit\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-target-user",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_target_user,
     )
     ## ---
@@ -2267,13 +2187,11 @@ def run_leaprun_tests() -> None:
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptesttwo",
             "leaprun",
             "test-act-privleap-grouppermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptesttwo",
         stdout_data=b"test-act-privleap-grouppermit\n",
     )
     leaprun_assert_command(
@@ -2306,301 +2224,263 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-target-user-and-group",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_target_user_and_group,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-missing-user",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-missing-user\n",
     )
     ## ---
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun", "test-act-free"],
+        ["leaprun", "test-act-free"],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-free\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-userpermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-userpermit\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-multi-equals",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"abc=def\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-grouppermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-grouppermit\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-grouppermit-userpermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-grouppermit-userpermit\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-sudopermit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-sudopermit\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-multiuser-permit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-multiuser-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "sys", "leaprun", "test-act-multiuser-permit"],
+        ["leaprun", "test-act-multiuser-permit"],
         exit_code=0,
+        setpriv_user="sys",
         stdout_data=b"test-act-multiuser-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "messagebus", "leaprun", "test-act-multiuser-permit"],
+        ["leaprun", "test-act-multiuser-permit"],
         exit_code=0,
+        setpriv_user="messagebus",
         stdout_data=b"test-act-multiuser-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "bin", "leaprun", "test-act-multiuser-permit"],
+        ["leaprun", "test-act-multiuser-permit"],
         exit_code=1,
+        setpriv_user="bin",
         stderr_data=PlTestData.test_act_multiuser_permit_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-multigroup-permit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-multigroup-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "sys", "leaprun", "test-act-multigroup-permit"],
+        ["leaprun", "test-act-multigroup-permit"],
         exit_code=0,
+        setpriv_user="sys",
         stdout_data=b"test-act-multigroup-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "messagebus", "leaprun", "test-act-multigroup-permit"],
+        ["leaprun", "test-act-multigroup-permit"],
         exit_code=0,
+        setpriv_user="messagebus",
         stdout_data=b"test-act-multigroup-permit\n",
     )
     leaprun_assert_command(
-        ["sudo", "-u", "bin", "leaprun", "test-act-multigroup-permit"],
+        ["leaprun", "test-act-multigroup-permit"],
         exit_code=1,
+        setpriv_user="bin",
         stderr_data=PlTestData.test_act_multigroup_permit_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-multiuser-multigroup-permit",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-multiuser-multigroup-permit\n",
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "sys",
             "leaprun",
             "test-act-multiuser-multigroup-permit",
         ],
         exit_code=0,
+        setpriv_user="sys",
         stdout_data=b"test-act-multiuser-multigroup-permit\n",
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "messagebus",
             "leaprun",
             "test-act-multiuser-multigroup-permit",
         ],
         exit_code=0,
+        setpriv_user="messagebus",
         stdout_data=b"test-act-multiuser-multigroup-permit\n",
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "bin",
             "leaprun",
             "test-act-multiuser-multigroup-permit",
         ],
         exit_code=1,
+        setpriv_user="bin",
         stderr_data=PlTestData.test_act_multiuser_multigroup_permit_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-exit240",
         ],
         exit_code=240,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-exit240\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-stderr",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stderr_data=b"test-act-stderr\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-stdout-stderr-interleaved",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"stdout00\nstdout01\n",
         stderr_data=b"stderr00\nstderr01\n",
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-rootdata",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_rootdata,
         filter_func=leaprun_filter_env_var_test_stdout,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-userdata",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_userdata,
         filter_func=leaprun_filter_env_var_test_stdout,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "--check",
             "test-act-free",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_free_authorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "-c",
             "--",
             "test-act-free",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_free_authorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "--check",
             "test-act-userrestrict",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_userrestrict_unauthorized,
     )
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "--check",
             "test-act-free",
@@ -2609,6 +2489,7 @@ def run_leaprun_tests() -> None:
             "test-act-nonsensedef",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stdout_data=PlTestData.test_act_multi_auth,
         stderr_data=PlTestData.test_act_multi_unauth,
     )
@@ -2626,24 +2507,20 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-added1",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-added1\n",
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-added2",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-added2\n",
     )
     ## ---
@@ -2660,24 +2537,20 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-added1",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_added1_unauthorized,
     )
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-added2",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_added2_unauthorized,
     )
     ## ---
@@ -2699,20 +2572,19 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "--",
             "test-act-grouppermit-userrestrict",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-grouppermit-userrestrict\n",
     )
     ## ---
     leaprun_assert_command(
-        ["sudo", "-u", "privleaptestone", "leaprun", "qwe123!@#"],
+        ["leaprun", "qwe123!@#"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=b"ERROR: Signal name 'qwe123!@#' is invalid!\n",
     )
     # ---
@@ -2937,21 +2809,33 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_stdout_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_STDOUT",
         "Leaprun result stdout before trigger test",
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_stderr_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_STDERR",
         "Leaprun result stderr before trigger test",
     )
     ## ---
     leaprun_assert_function(
-        leaprun_result_exitcode_before_trigger_test,
-        "",
+        leaprun_unexpected_msg_before_trigger_test,
+        "RESULT_EXITCODE",
         "Leaprun result exitcode before trigger test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_unexpected_msg_before_trigger_test,
+        "STDIN_FULL",
+        "Leaprun stdin full before trigger test",
+    )
+    ## ---
+    leaprun_assert_function(
+        leaprun_unexpected_msg_before_trigger_test,
+        "STDIN_FREE",
+        "Leaprun stdin free before trigger test",
     )
     ## ---
     leaprun_assert_function(
@@ -2979,6 +2863,11 @@ def run_leaprun_tests() -> None:
     )
     ## ---
     start_privleapd_subprocess([])
+    leaprun_assert_command(
+        ["leapctl", "--create", "privleaptestone"],
+        exit_code=0,
+        stdout_data=PlTestData.privleaptestone_socket_created,
+    )
     leaprun_assert_function(
         leaprun_echoback_test,
         "",
@@ -2996,6 +2885,7 @@ def run_leaprun_tests() -> None:
         "",
         "Leaprun stdin ignored test",
     )
+    stop_privleapd_subprocess()
     ## ---
 
     logging.info(
@@ -3090,6 +2980,26 @@ def id_to_config_info(file_id: str) -> tuple[str, str]:
                 PlTestGlobal.privleap_conf_dir, "new_persistent_users.conf"
             )
             target_contents = PlTestData.new_persistent_users_config_file
+        case "stream_stdin_good_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_good.conf"
+            )
+            target_contents = PlTestData.stream_stdin_good_config_file
+        case "stream_stdin_bad_one_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_one.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_one_config_file
+        case "stream_stdin_bad_two_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_two.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_two_config_file
+        case "stream_stdin_bad_three_config_file":
+            target_path = Path(
+                PlTestGlobal.privleap_conf_dir, "stream_stdin_bad_three.conf"
+            )
+            target_contents = PlTestData.stream_stdin_bad_three_config_file
         case _:
             raise ValueError(f"Unrecognized file ID '{file_id}'")
 
@@ -3249,6 +3159,18 @@ def privleapd_bad_config_file_test(test_type: str) -> bool:
         case "insecure_permissions_on_config_dir":
             expect_privleapd_stderr = (
                 PlTestData.insecure_permissions_on_config_dir_lines
+            )
+        case "stream_stdin_bad_one_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_one_config_file_lines
+            )
+        case "stream_stdin_bad_two_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_two_config_file_lines
+            )
+        case "stream_stdin_bad_three_config_file":
+            expect_privleapd_stderr = (
+                PlTestData.stream_stdin_bad_three_config_file_lines
             )
     start_privleapd_subprocess([], allow_error_output=True)
     if not compare_privleapd_stderr(expect_privleapd_stderr):
@@ -3883,7 +3805,12 @@ def privleapd_check_signal_response_helper(
     """
 
     comm_session: PrivleapSession = PrivleapSession(target_user_id)
-    comm_session.send_msg(PrivleapCommClientSignalMsg(test_action))
+    try:
+        comm_session.send_msg(PrivleapCommClientSignalMsg(test_action))
+    except Exception:
+        logging.error("Unable to send SIGNAL to privleapd!")
+        comm_session.close_session()
+        return (b"", b"", 0, False, True)
     accumulated_stdout: bytes = b""
     accumulated_stderr: bytes = b""
     returned_exitcode: int = 0
@@ -3920,6 +3847,7 @@ def privleapd_check_signal_response_helper(
             logging.info("Failed to retrieve response message!")
             error_result = True
             break
+    comm_session.close_session()
     return (
         accumulated_stdout,
         accumulated_stderr,
@@ -4089,6 +4017,322 @@ def privleapd_send_valid_signal_and_bail_test(by_uid: str) -> bool:
     return False
 
 
+def privleapd_signal_then_access_check_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a comm client that sends a SIGNAL message, then
+    an ACCESS_CHECK message.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-act-noreturn"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(
+        PrivleapCommClientAccessCheckMsg(["test-act-noreturn"])
+    )
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.signal_then_access_check_lines):
+        return True
+    return False
+
+
+def privleapd_stdin_flood_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that floods an action with stdin
+    faster than the action can read it.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+
+    with open("/dev/urandom", "rb") as rand_file:
+        rand_block: bytes = rand_file.read(256 * 1024)
+
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    ## Pipe buffers are generally 64 KiB under x86_64. If we sent data in 1
+    ## KiB blocks, we would fill the buffer perfectly before hitting a
+    ## blocking IO refusal. We want to test what happens when only part of the
+    ## provided data can be written into the buffer, so we send data in 1.5
+    ## KiB blocks. 64 KiB / 1.5 KiB = ~42.6, which works for this purpose.
+    for i in range(int((256 * 1024) / 1536) + 1):
+        comm_session.send_msg(
+            PrivleapCommClientStdinMsg(rand_block[i * 1536 : i * 1536 + 1536])
+        )
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    recv_block: bytes = b""
+    stdin_full_hit: bool = False
+    stdin_free_hit: bool = False
+    while True:
+        comm_session_msg = comm_session.get_msg()
+        if isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+            if len(recv_block) >= len(rand_block):
+                logging.error("Received too much stdout!")
+                return False
+            recv_block += comm_session_msg.stdout_bytes
+        elif isinstance(comm_session_msg, PrivleapCommServerStdinFullMsg):
+            stdin_full_hit = True
+        elif isinstance(comm_session_msg, PrivleapCommServerStdinFreeMsg):
+            stdin_free_hit = True
+        else:
+            break
+    comm_session.close_session()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+        logging.error(
+            "Expected RESULT_EXITCODE, got %s!", comm_session_msg.name
+        )
+        return False
+    if not comm_session_msg.exit_code == 0:
+        logging.error("test-cat-root-slow errored out!")
+        return False
+    if not rand_block == recv_block:
+        logging.error("Send and received blocks do not match!")
+        return False
+    if not stdin_full_hit:
+        logging.error("No STDIN_FULL message received!")
+        return False
+    if not stdin_free_hit:
+        logging.error("No STDIN_FREE message received!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_cat_root_slow_success_lines):
+        return True
+    return False
+
+
+def privleapd_stdin_done_twice_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that sends two STDIN_END messages
+    during action runtime.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.test_stdin_done_twice_lines):
+        return True
+    return False
+
+
+def privleapd_stdin_after_stdin_done_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client that sends an STDIN_END message, then
+    an STDIN message.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-slow"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session.send_msg(PrivleapCommClientStdinMsg(b"abc\n"))
+    comm_session.close_session()
+    if compare_privleapd_stderr(PlTestData.test_stdin_after_stdin_done_lines):
+        return True
+    return False
+
+
+def privleapd_cat_root_partial_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client sending stdin to a process that
+    closes its stdin while running.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-cat-root-partial"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    for i in range(8):
+        try:
+            comm_session.send_msg(
+                PrivleapCommClientStdinMsg(bytes(str(i), encoding="utf-8"))
+            )
+        except ConnectionAbortedError:
+            break
+        time.sleep(0.25)
+    did_exit: bool = False
+    for i in range(12):
+        comm_session_msg = comm_session.get_msg()
+        if isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+            if comm_session_msg.stdout_bytes != bytes(
+                str(i), encoding="utf-8"
+            ):
+                logging.error(
+                    "Unexpected RESULT_STDOUT value %s!",
+                    comm_session_msg.stdout_bytes,
+                )
+                comm_session.close_session()
+                return False
+        elif isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+            did_exit = True
+            if i > 5:
+                logging.error("%s lines received, only expected up to 5!", i)
+                comm_session.close_session()
+                return False
+            break
+    comm_session.close_session()
+    if not did_exit:
+        logging.error("Action did not exit!")
+        return False
+    if compare_privleapd_stderr(
+        PlTestData.test_cat_root_partial_success_lines
+    ):
+        return True
+    return False
+
+
+def privleapd_early_stdin_close_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles a client sending STDIN_DONE when dealing with
+    an action that doesn't immediately terminate in response to stdin being
+    closed.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-ignore-stdin"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    comm_session.send_msg(PrivleapCommClientStdinEndMsg())
+    comm_session_msg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultStdoutMsg):
+        logging.error("Expected RESULT_STDOUT, got %s!", comm_session_msg.name)
+        comm_session.close_session()
+        return False
+    if comm_session_msg.stdout_bytes != b"test-ignore-stdin\n":
+        logging.error(
+            "Unexpected stdout %s received!", comm_session_msg.stdout_bytes
+        )
+        comm_session.close_session()
+        return False
+    comm_session_msg = comm_session.get_msg()
+    comm_session.close_session()
+    if not isinstance(comm_session_msg, PrivleapCommServerResultExitcodeMsg):
+        logging.error(
+            "Expected RESULT_EXITCODE, got %s!", comm_session_msg.name
+        )
+        return False
+    if not comm_session_msg.exit_code == 0:
+        logging.error("test-cat-root-slow errored out!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_ignore_stdin_success_lines):
+        return True
+    return False
+
+
+def privleapd_stdio_multi_flood_test(by_uid: str) -> bool:
+    """
+    Test how privleapd handles both a client and an action flooding stdio
+    simultaneously.
+    """
+
+    user_id: str = username_uid_resolve(by_uid, "privleaptestone")
+    discard_privleapd_stderr()
+
+    const_rand_block: bytes = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "openssl enc -chacha20 -pass pass:test-flood -nosalt "
+            + "</dev/zero 2>/dev/null | head -c262144",
+        ],
+        check=True,
+        capture_output=True,
+    ).stdout
+
+    comm_session: PrivleapSession = PrivleapSession(user_id)
+    comm_session.send_msg(PrivleapCommClientSignalMsg("test-flood"))
+    comm_session_msg: PrivleapMsg = comm_session.get_msg()
+    if not isinstance(comm_session_msg, PrivleapCommServerTriggerMsg):
+        logging.error("Incorrect reply type to signal!")
+        comm_session.close_session()
+        return False
+    recv_block: bytes = b""
+    stop_flood: bool = False
+    assert comm_session.backend_socket is not None
+    with open("/dev/urandom", "rb") as rand_file:
+        while True:
+            if not stop_flood:
+                try:
+                    comm_session.send_msg(
+                        PrivleapCommClientStdinMsg(rand_file.read(1024))
+                    )
+                except ConnectionAbortedError:
+                    ## Connection probably closed, ignore.
+                    pass
+            if (
+                comm_session.backend_socket
+                in select.select([comm_session.backend_socket], [], [], 0)[0]
+            ):
+                comm_session_msg = comm_session.get_msg()
+                if isinstance(
+                    comm_session_msg, PrivleapCommServerResultExitcodeMsg
+                ):
+                    if comm_session_msg.exit_code != 0:
+                        logging.error("test-flood errored out!")
+                        comm_session.close_session()
+                        return False
+                    break
+                if isinstance(
+                    comm_session_msg, PrivleapCommServerResultStdoutMsg
+                ):
+                    recv_block += comm_session_msg.stdout_bytes
+                elif isinstance(
+                    comm_session_msg, PrivleapCommServerStdinFullMsg
+                ):
+                    stop_flood = True
+                else:
+                    logging.error(
+                        "Expected RESULT_STDOUT, RESULT_EXITCODE, or "
+                        + "STDIN_FULL, got %s!",
+                        comm_session_msg.name,
+                    )
+                    comm_session.close_session()
+                    return False
+    comm_session.close_session()
+    if const_rand_block != recv_block:
+        logging.error("Received bytes do not match known-good bytes!")
+        return False
+    if not stop_flood:
+        logging.error("STDIN_FULL never received!")
+        return False
+    if compare_privleapd_stderr(PlTestData.test_flood_success_lines):
+        return True
+    return False
+
+
 def privleapd_allowed_action_access_check_test(by_uid: str) -> bool:
     """
     Test how privleapd handles a comm client that checks if they are allowed to
@@ -4118,6 +4362,7 @@ def privleapd_allowed_action_access_check_test(by_uid: str) -> bool:
         PlTestData.allowed_action_access_check_lines
     ):
         assert_success = False
+    comm_session.close_session()
     return assert_success
 
 
@@ -4164,13 +4409,13 @@ def privleapd_leaprun_terminate_test(bogus: str) -> bool:
         return False
     discard_privleapd_stderr()
     with subprocess.Popen(
-        [
-            "sudo",
-            "-u",
-            "privleaptestone",
-            "leaprun",
-            "test-act-noreturn",
-        ],
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "test-act-noreturn",
+            ],
+            setpriv_user="privleaptestone",
+        ),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     ) as leaprun_proc:
@@ -4179,6 +4424,51 @@ def privleapd_leaprun_terminate_test(bogus: str) -> bool:
         leaprun_proc.wait()
 
     if compare_privleapd_stderr(PlTestData.leaprun_terminate_lines):
+        return True
+    return False
+
+
+def privleapd_leaprun_echoback_and_terminate_test(bogus: str) -> bool:
+    """
+    Test how privleapd handles leaprun terminating an echoback action
+    prematurely.
+    """
+
+    if bogus != "":
+        return False
+    discard_privleapd_stderr()
+    with subprocess.Popen(
+        use_setpriv_maybe(
+            [
+                "leaprun",
+                "test-cat-root",
+            ],
+            setpriv_user="privleaptestone",
+        ),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE,
+    ) as leaprun_proc:
+        assert leaprun_proc.stdin is not None
+        leaprun_proc.stdin.write(b"This is a line of text.\n")
+        leaprun_proc.stdin.flush()
+        leaprun_proc.stdin.write(b"This is another line.\n")
+        leaprun_proc.stdin.flush()
+        time.sleep(1)
+        leaprun_proc.send_signal(signal.SIGINT)
+        time.sleep(1)
+        leaprun_result: Tuple[bytes, bytes] = leaprun_proc.communicate()
+        if leaprun_result[0] != (
+            b"This is a line of text.\nThis is another line.\n"
+        ):
+            logging.error(
+                "leaprun stdout not as expected! stdout: '%s', stderr: '%s'",
+                leaprun_result[0],
+                leaprun_result[1],
+            )
+            return False
+
+    if compare_privleapd_stderr(PlTestData.leaprun_echoback_terminate_lines):
         return True
     return False
 
@@ -4281,8 +4571,8 @@ def privleapd_send_random_garbage_test(by_uid: str) -> bool:
     discard_privleapd_stderr()
     comm_session: PrivleapSession = PrivleapSession(user_id)
     assert comm_session.backend_socket is not None
-    with open("/dev/urandom", "rb") as randfile:
-        socket_send_raw_bytes(comm_session.backend_socket, randfile.read(256))
+    with open("/dev/urandom", "rb") as rand_file:
+        socket_send_raw_bytes(comm_session.backend_socket, rand_file.read(256))
     comm_session.close_session()
     if compare_privleapd_stderr(PlTestData.send_random_garbage_lines):
         return True
@@ -4435,7 +4725,10 @@ def privleapd_multithreading_test_worker(
             )
         case "run":
             return_proc = subprocess.Popen(
-                ["sudo", "-u", user_name, "leaprun", "test-act-anyone"],
+                use_setpriv_maybe(
+                    ["leaprun", "test-act-anyone"],
+                    setpriv_user=user_name,
+                ),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
             )
@@ -4571,9 +4864,12 @@ def privleapd_multithreading_test(by_uid: str) -> bool:
     return True
 
 
+# pylint: disable=too-many-arguments, too-many-positional-arguments
 def privleapd_assert_command(
     command_data: list[str],
     exit_code: int,
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
     stdout_data: bytes = b"",
     stderr_data: bytes = b"",
 ) -> None:
@@ -4585,7 +4881,7 @@ def privleapd_assert_command(
     global privleapd_asserts_passed
     global privleapd_asserts_failed
     if assert_command_result(
-        command_data, exit_code, stdout_data, stderr_data
+        command_data, exit_code, setpriv_user, setpriv_group, stdout_data, stderr_data
     ):
         logging.info("Assert passed: %s", command_data)
         privleapd_asserts_passed += 1
@@ -4627,6 +4923,7 @@ def run_privleapd_tests() -> None:
     )
 
     ## ---
+    start_privleapd_subprocess([])
     privleapd_assert_function(
         privleapd_check_persistent_users_test,
         "",
@@ -4641,8 +4938,9 @@ def run_privleapd_tests() -> None:
     ## ---
     stop_privleapd_subprocess()
     privleapd_assert_command(
-        ["sudo", "-u", "privleaptestone", "/usr/bin/privleapd"],
+        ["/usr/bin/privleapd"],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.privleapd_ensure_running_as_root_fail,
     )
     ## ---
@@ -4663,13 +4961,11 @@ def run_privleapd_tests() -> None:
     )
     privleapd_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-invalid",
         ],
         exit_code=1,
+        setpriv_user="privleaptestone",
         stderr_data=PlTestData.test_act_invalid_unauthorized,
     )
     privleapd_assert_function(
@@ -4885,6 +5181,57 @@ def run_privleapd_tests() -> None:
         privleapd_set_secure_mode,
         str(PlTestGlobal.privleap_conf_dir),
         "Make config directory mode secure again",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_one_config_file",
+        "Write config file with first bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_one_config_file",
+        "Test privleapd behavior with first bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_one_config_file",
+        "Remove config file with first bad StreamStdin variant",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_two_config_file",
+        "Write config file with second bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_two_config_file",
+        "Test privleapd behavior with second bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_two_config_file",
+        "Remove config file with second bad StreamStdin variant",
+    )
+    ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_bad_three_config_file",
+        "Write config file with third bad StreamStdin variant",
+    )
+    privleapd_assert_function(
+        privleapd_bad_config_file_test,
+        "stream_stdin_bad_three_config_file",
+        "Test privleapd behavior with third bad StreamStdin variant config "
+        + "file",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_bad_three_config_file",
+        "Remove config file with third bad StreamStdin variant",
     )
     ## ---
     start_privleapd_subprocess([])
@@ -5231,6 +5578,13 @@ def run_privleapd_tests() -> None:
         privleapd_leaprun_terminate_test,
         "",
         "Test privleapd response to leaprun terminate command",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_leaprun_echoback_and_terminate_test,
+        "",
+        "Test privleapd response to leaprun terminate command with echoback "
+        + "action",
     )
     ## ---
     privleapd_assert_function(
@@ -5770,13 +6124,11 @@ def run_privleapd_tests() -> None:
     )
     privleapd_assert_command(
         [
-            "sudo",
-            "-u",
-            "privleaptestone",
             "leaprun",
             "test-act-free",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
         stdout_data=b"test-act-free\n",
     )
     privleapd_assert_function(
@@ -5839,7 +6191,7 @@ def run_privleapd_tests() -> None:
     privleapd_assert_function(
         try_remove_config_file,
         "system_local_config_file",
-        "Remove config-file in system-local config dir",
+        "Remove config file in system-local config dir",
     )
     privleapd_assert_function(
         privleapd_config_reload_test,
@@ -5847,14 +6199,122 @@ def run_privleapd_tests() -> None:
         "Test privleapd restartless config reload, no system-local config",
     )
     ## ---
+    privleapd_assert_function(
+        write_new_config_file,
+        "stream_stdin_good_config_file",
+        "Write config file with good StreamStdin variants",
+    )
+    privleapd_assert_function(
+        privleapd_config_reload_test,
+        "",
+        "Test privleapd restartless config reload with good StreamStdin "
+        + "variant config",
+    )
+    privleapd_assert_function(
+        try_remove_config_file,
+        "stream_stdin_good_config_file",
+        "Remove config file with good StreamStdin variants",
+    )
+    privleapd_assert_function(
+        privleapd_config_reload_test,
+        "",
+        "Test privleapd restartless config reload without good StreamStdin "
+        + "variant config",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_signal_then_access_check_test,
+        "",
+        "Test privleapd response to SIGNAL then ACCESS_CHECK",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_signal_then_access_check_test,
+        "by_uid",
+        "Test privleapd response to SIGNAL then ACCESS_CHECK, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_flood_test,
+        "",
+        "Test privleapd response to stdin flood",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_flood_test,
+        "by_uid",
+        "Test privleapd response to stdin flood, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_done_twice_test,
+        "",
+        "Test privleapd response to two STDIN_DONE messages",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_done_twice_test,
+        "by_uid",
+        "Test privleapd response to two STDIN_DONE messages, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_after_stdin_done_test,
+        "",
+        "Test privleapd response to STDIN message after STDIN_DONE message",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdin_after_stdin_done_test,
+        "by_uid",
+        "Test privleapd response to STDIN message after STDIN_DONE message, "
+        + "by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_cat_root_partial_test,
+        "",
+        "Test privleapd handling of action voluntarily closing stdin",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_cat_root_partial_test,
+        "by_uid",
+        "Test privleapd handling of action voluntarily closing stdin, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_early_stdin_close_test,
+        "",
+        "Test privleapd handling of early stdin close",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_early_stdin_close_test,
+        "by_uid",
+        "Test privleapd handling of early stdin close, by UID",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdio_multi_flood_test,
+        "",
+        "Test privleapd handling of bidirectional stdio flood",
+    )
+    ## ---
+    privleapd_assert_function(
+        privleapd_stdio_multi_flood_test,
+        "by_uid",
+        "Test privleapd handling of bidirectional stdio flood, by UID",
+    )
+    ## ---
     privleapd_assert_command(
         [
             "bash",
             "-c",
-            "sudo -u privleaptestone "
-            + "leaprun test-act-interrupt & sleep 1; disown; exit 0",
+            "leaprun test-act-interrupt & sleep 1; disown; exit 0",
         ],
         exit_code=0,
+        setpriv_user="privleaptestone",
     )
     privleapd_assert_command(
         ["leapctl", "--destroy", "privleaptestone"],
@@ -5954,6 +6414,20 @@ def main() -> NoReturn:
         format="%(funcName)s: %(levelname)s: %(message)s", level=logging.INFO
     )
     print_test_header()
+
+    ## Prevent service conflicts when running the tests under QEMU.
+    subprocess.run(
+        ["systemctl", "stop", "privleapd.service"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        ["systemctl", "mask", "privleapd.service"],
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
     components_to_test: list[str] = sys.argv[1:]
     valid_components: set[str] = {"leapctl", "leaprun", "privleapd"}
