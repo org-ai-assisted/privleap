@@ -1602,39 +1602,34 @@ class PrivleapCommon:
                                 persistent_uid_output_list.append(
                                     user_id_struct.pw_uid
                                 )
-                        elif PrivleapCommon.validate_id(
-                            config_val,
-                            PrivleapValidateType.USER_GROUP_NAME,
-                        ) or PrivleapCommon.validate_id(
-                            config_val,
-                            PrivleapValidateType.USER_GROUP_UID,
-                        ):
-                            ## Syntactically valid name/UID, but the account
-                            ## does not exist yet at parse time: a package's
-                            ## privleap conf is unpacked (and the conf.d
-                            ## trigger validates it) before the package's own
-                            ## postinst creates the account. Skip the entry
-                            ## with a warning rather than failing the whole
-                            ## parse: a fatal error here discards the entire
-                            ## config reload, dropping unrelated packages'
-                            ## valid actions too. Mirrors [allowed-users]
-                            ## below, which already skips a missing account.
-                            ## The persistent user takes effect on the next
-                            ## reload, once the account exists.
-                            logging.warning(
-                                "%s:%s: persistent user account '%s' does not "
-                                "exist yet, skipping; takes effect on the next "
-                                "reload once the account exists",
-                                config_file,
-                                line_idx,
-                                config_val,
-                            )
                         else:
-                            ## A syntactically invalid value can never resolve
-                            ## to an account, so it is not a not-yet-created
-                            ## account -- reject it fatally (as before the skip
-                            ## path existed) rather than silently dropping a
-                            ## malformed entry.
+                            ## A [persistent-users] account that does not
+                            ## resolve is a BROKEN security carve-out: the
+                            ## persistent socket cannot be created for it, so
+                            ## privleap FAILS CLOSED rather than load a config
+                            ## whose hardening hole is misconfigured -- a
+                            ## silently-absent persistent user would let
+                            ## functionality break while privleap ran on as
+                            ## normal. (Unlike [allowed-users] below, where a
+                            ## nonexistent account opens no hole and is
+                            ## tolerated.) Packages that ship a persistent-users
+                            ## conf create the account in their PREINST, before
+                            ## the conf is unpacked, so a correct install always
+                            ## has the account present at validation time.
+                            ## Distinguish a valid-but-nonexistent name/UID from
+                            ## a malformed value for a clearer error.
+                            if PrivleapCommon.validate_id(
+                                config_val,
+                                PrivleapValidateType.USER_GROUP_NAME,
+                            ) or PrivleapCommon.validate_id(
+                                config_val,
+                                PrivleapValidateType.USER_GROUP_UID,
+                            ):
+                                return (
+                                    f"{config_file}:{line_idx}:error:Requested "
+                                    f"persistent user account '{config_val}' "
+                                    f"does not exist"
+                                )
                             return (
                                 f"{config_file}:{line_idx}:error:Persistent "
                                 f"user '{config_val}' is not a valid user "
