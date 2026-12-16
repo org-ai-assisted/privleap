@@ -441,6 +441,10 @@ def monitor_action_ipc() -> NoReturn:
                         stdin_end_sent = True
                 else:
                     send_stdin_end()
+                    ## Keep stdin_end_sent in sync with the other
+                    ## send_stdin_end() sites: a later STDIN_FULL/STDIN_FREE
+                    ## guards on it before asserting stdin_fileno is not None.
+                    stdin_end_sent = True
 
             elif isinstance(comm_msg, PrivleapCommServerResultStdoutMsg):
                 if not processing_trigger:

@@ -154,9 +154,11 @@ run_autopkgtest() {
   if ! [ -f '/usr/bin/newuidmap' ] || ! [ -f '/usr/bin/newgidmap' ]; then
     offer_package_install 'uidmap'
   fi
-  if ! [ -f "/usr/bin/qemu-system-$(uname -m)" ]; then
-    ## Not using offer_package_install here as mapping system architectures to
-    ## qemu-system-* package names is difficult.
+  if [ "${use_qemu}" = 'true' ] \
+    && ! [ -f "/usr/bin/qemu-system-$(uname -m)" ]; then
+    ## qemu is only needed for the --qemu backend; the default unshare backend
+    ## does not require it. Not using offer_package_install here as mapping
+    ## system architectures to qemu-system-* package names is difficult.
     printf '%s\n' "qemu-system-$(uname -m) could not be found, please install it!" >&2
     exit 1
   fi

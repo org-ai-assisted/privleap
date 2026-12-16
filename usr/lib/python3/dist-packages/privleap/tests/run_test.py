@@ -651,7 +651,7 @@ def run_leapctl_tests() -> None:
     )
     ## ---
     leapctl_assert_command(
-        ["leapctl"], exit_code=1, stdout_data=PlTestData.leapctl_help
+        ["leapctl"], exit_code=2, stdout_data=PlTestData.leapctl_help
     )
     ## ---
 
@@ -1999,7 +1999,7 @@ def run_leaprun_tests() -> None:
     ## ---
     leaprun_assert_command(
         ["leaprun"],
-        exit_code=1,
+        exit_code=2,
         setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
@@ -2009,13 +2009,13 @@ def run_leaprun_tests() -> None:
             "test-act-free",
             "test-act-grouprestrict-userpermit",
         ],
-        exit_code=1,
+        exit_code=2,
         setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
     leaprun_assert_command(
         ["leaprun", "--check"],
-        exit_code=1,
+        exit_code=2,
         setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
@@ -2088,7 +2088,7 @@ def run_leaprun_tests() -> None:
             "63",
             "64",
         ],
-        exit_code=1,
+        exit_code=2,
         setpriv_user="privleaptestone",
         stdout_data=PlTestData.leaprun_help,
     )
