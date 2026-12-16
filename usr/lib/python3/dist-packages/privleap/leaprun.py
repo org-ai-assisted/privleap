@@ -59,6 +59,8 @@ class LeaprunGlobal:
     ) = None
     in_response_handler: bool = False
     terminate_session: bool = False
+    ## Signal that requested termination; the exit status is 128+this signal.
+    terminate_signal: int = signal.SIGINT
     user_uid: int = os.geteuid()
     comm_session: PrivleapSession | None = None
 
@@ -119,7 +121,7 @@ leaprun [-c|--check] [--user-override=USER [--user-override-fakeroot-only]] \\
         check if the user can trigger the action). If using -c or --check, up
         to 63 action names can be passed to check them all at once."""
     )
-    cleanup_and_exit(1)
+    cleanup_and_exit(2)
 
 
 def generic_error(error_msg: str) -> NoReturn:
@@ -243,9 +245,10 @@ def check_terminate_session() -> None:
             LeaprunGlobal.comm_session.send_msg(
                 PrivleapCommClientTerminateMsg()
             )
-            ## TODO: Why was 130 chosen as an exit code constant here? Is this
-            ## relied upon by anything else? This should be documented.
-            cleanup_and_exit(130)
+            ## Shell convention 128+signal for the signal that aborted us
+            ## (SIGINT -> 130, SIGTERM -> 143). Nothing else relies on the
+            ## value; it is leaprun's own exit status.
+            cleanup_and_exit(128 + LeaprunGlobal.terminate_signal)
         except Exception:
             generic_error("Could not send terminate message to privleapd!")
 
@@ -510,14 +513,18 @@ def monitor_action_ipc() -> NoReturn:
 def signal_handler(sig: int, frame: FrameType | None) -> None:
     """
     SIGINT / SIGTERM handler for aborting an operation.
+
+    The exit status follows the shell convention 128+signal (SIGINT -> 130,
+    SIGTERM -> 143).
     """
 
     if LeaprunGlobal.in_response_handler:
+        LeaprunGlobal.terminate_signal = sig
         LeaprunGlobal.terminate_session = True
     else:
         if sys.stdin is not None:
             os.set_blocking(sys.stdin.fileno(), True)
-        sys.exit(128)
+        sys.exit(128 + sig)
 
 
 def main() -> NoReturn:

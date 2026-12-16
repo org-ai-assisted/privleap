@@ -68,7 +68,7 @@ leapctl --reload
          user : The username or UID of the user account to create or destroy a
                 communication socket for."""
     )
-    cleanup_and_exit(1)
+    cleanup_and_exit(2)
 
 
 def generic_error(error_msg: str, exit_int: int = 1) -> NoReturn:

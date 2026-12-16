@@ -1063,7 +1063,11 @@ def monitor_action_ipc(
 
     send_msg_safe(
         comm_session,
-        PrivleapCommServerResultExitcodeMsg(action_process.returncode),
+        PrivleapCommServerResultExitcodeMsg(
+            PrivleapCommon.exit_status_from_returncode(
+                action_process.returncode
+            )
+        ),
     )
 
 

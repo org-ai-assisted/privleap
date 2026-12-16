@@ -446,7 +446,8 @@ class PrivleapCommServerResultExitcodeMsg(PrivleapMsg):
     name = "RESULT_EXITCODE"
 
     def __init__(self, exit_code: int):
-        ## TODO: Consider bounding this to be between 0 and 255 inclusive.
+        ## Callers pass a conventional 0-255 exit status; the server normalizes
+        ## a signal death via PrivleapCommon.exit_status_from_returncode.
         self.exit_code: int = exit_code
 
     def serialize(self) -> bytes:
@@ -1779,6 +1780,20 @@ class PrivleapCommon:
             allowed_gid_output_list,
             expected_disallowed_uid_output_list,
         )
+
+    @staticmethod
+    def exit_status_from_returncode(returncode: int) -> int:
+        """
+        Converts a subprocess returncode into a conventional process exit
+        status in the range 0-255. A process killed by signal N has a negative
+        returncode (-N); map it to 128+N as a shell does, so the status fits
+        the single byte an exit code occupies instead of wrapping (e.g. a
+        SIGKILL'd action reports 137, not 247).
+        """
+
+        if returncode < 0:
+            return 128 + (-returncode)
+        return returncode
 
     @staticmethod
     def find_bad_config_header(

@@ -104,11 +104,11 @@ run_autopkgtest() {
   if [ "${stop_after_clean}" = 'false' ]; then
     if [ -z "${1:-}" ]; then
       printf '%s\n' "ERROR: No test component provided! Try 'run_autopkgtest --help' for usage info."
-      exit 1
+      exit 2
     fi
     if ! [[ "${1:-}" =~ ^(all|leapctl|leaprun|privleapd)$ ]]; then
       printf '%s\n' "ERROR: Unrecognized test component '${1:-}' provided!"
-      exit 1
+      exit 2
     fi
     test_component="${1:-}"
   fi
