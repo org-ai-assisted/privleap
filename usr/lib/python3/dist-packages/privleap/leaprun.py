@@ -124,9 +124,16 @@ leaprun [-c|--check] [--user-override=USER [--user-override-fakeroot-only]] \\
     cleanup_and_exit(2)
 
 
-def generic_error(error_msg: str, exit_int: int = 1) -> NoReturn:
+def generic_error(error_msg: str, exit_int: int = 255) -> NoReturn:
     """
     Prints an error, then cleans up and exits.
+
+    The default exit 255 is leaprun's "could not invoke the action" sentinel --
+    a connection, authorization, or protocol failure, i.e. leaprun could not
+    run the action at all. It is deliberately distinct from an action's own
+    forwarded exit code (which may itself be 1), following ssh's convention of
+    255 for "an error occurred" vs the remote command's own status. A genuine
+    usage error passes exit_int=2.
     """
 
     print(f"ERROR: {error_msg}", file=sys.stderr)
@@ -143,7 +150,8 @@ def unexpected_msg_error(comm_msg: PrivleapMsg) -> NoReturn:
         file=sys.stderr,
     )
     print(comm_msg.serialize(), file=sys.stderr)
-    cleanup_and_exit(1)
+    ## Protocol failure: leaprun could not complete the action -- 255 sentinel.
+    cleanup_and_exit(255)
 
 
 def create_output_msg() -> None:
@@ -155,7 +163,8 @@ def create_output_msg() -> None:
         if not PrivleapCommon.validate_id(
             signal_name, PrivleapValidateType.SIGNAL_NAME
         ):
-            generic_error(f"Signal name {repr(signal_name)} is invalid!")
+            ## A malformed action name is a usage error, not an invoke failure.
+            generic_error(f"Signal name {repr(signal_name)} is invalid!", 2)
 
     ## TODO: Consider refactoring to remove skip_signal_name_validate.
     if LeaprunGlobal.check_mode:
@@ -366,9 +375,12 @@ def monitor_action_ipc() -> NoReturn:
                 unauth_signal_list = comm_msg.signal_name_list
                 if not LeaprunGlobal.check_mode:
                     ## When not running in check mode, UNAUTHORIZED is the
-                    ## last message the server will send.
+                    ## last message the server will send. The user is not
+                    ## permitted to run the action, so leaprun could not invoke
+                    ## it -- the 255 "could not invoke" sentinel, not 1 (which
+                    ## would collide with an action that itself exits 1).
                     print_auth_notice(auth_signal_list, unauth_signal_list)
-                    cleanup_and_exit(1)
+                    cleanup_and_exit(255)
 
             elif isinstance(comm_msg, PrivleapCommServerAuthorizedMsg):
                 if not LeaprunGlobal.check_mode:
@@ -400,6 +412,10 @@ def monitor_action_ipc() -> NoReturn:
                         + "'UNAUTHORIZED' message!"
                     )
                 print_auth_notice(auth_signal_list, unauth_signal_list)
+                ## Check mode (-c) reports the authorization QUERY result, not
+                ## an action run: 0 = every action authorized, 1 = at least one
+                ## is not. A failure to even ask exits 255 (generic_error), so
+                ## "unauthorized" (1) and "could not query" (255) stay distinct.
                 if len(unauth_signal_list) == 0:
                     cleanup_and_exit(0)
                 cleanup_and_exit(1)
@@ -552,8 +568,10 @@ def main() -> NoReturn:
                 override_user_str
             )
             if override_user_info is None:
+                ## A bad --user-override value is a usage error, not an
+                ## invoke failure.
                 generic_error(
-                    f"Account {repr(override_user_str)} does not exist!"
+                    f"Account {repr(override_user_str)} does not exist!", 2
                 )
         elif arg == "--user-override-fakeroot-only" and not end_of_options:
             override_user_fakeroot_only = True

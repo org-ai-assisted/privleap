@@ -19,11 +19,13 @@ None\.
 .SH "CONFIG FILES"
 See privleap\-conf\.d(5)\.
 .SH "EXIT CODES"
-1: An error occurred while running or attempting to run the requested action\.
+255: leaprun could not invoke the requested action \-\- it could not connect to privleapd, the caller is not authorized, no comm socket exists, or the wire protocol failed\. This sentinel is deliberately distinct from the action's own exit code (which may itself be 1), following ssh\.
 .P
-2: Invalid command\-line usage\.
+2: Invalid command\-line usage (an unknown or illegal option combination, a malformed action name, or a nonexistent \fB\-\-user\-override\fR account)\.
 .P
 When the requested action is run successfully, leaprun will pass through the exit code of the requested action\. This means that if one runs an action that exits 1, leaprun will also exit 1, even if leaprun itself encountered no issues\. An action killed by a signal is passed through as 128 plus the signal number (for example 137 for SIGKILL), matching shell convention\.
+.P
+In check mode (\fB\-c\fR), leaprun reports the authorization query rather than running an action: it exits 0 when every named action is authorized, and 1 when at least one is not\. A failure to perform the query itself exits 255\.
 .P
 If leaprun itself is interrupted by a signal, it exits 128 plus that signal number (130 for SIGINT, 143 for SIGTERM)\.
 .SH "EXAMPLES"
