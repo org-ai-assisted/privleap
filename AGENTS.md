@@ -10,6 +10,15 @@ Detailed guidance for AI agents working on this codebase.
 
 - [General coding guidelines](agents/guidelines.md)
 
+## Settled decisions
+
+- No built-in action timeout, by design -- it would reinvent `timeout(1)`. A non-terminating
+  action is bounded by the caller: `timeout 60 leaprun <action> </dev/null`. leaprun traps
+  SIGINT + SIGTERM and converts them to a protocol TERMINATE (privleapd then kills the action
+  server-side via `action_process.terminate()`), exiting 128+signal (130 / 143). Do not add a
+  client `--timeout` or a per-action timeout; an action needing a server-side bound uses
+  `Command=timeout N ...`. See https://github.com/Kicksecure/privleap/issues/14
+
 ## Tests
 
 Comprehensive privleap tests -- wire-protocol parser and authorizer fuzzers

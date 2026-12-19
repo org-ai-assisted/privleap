@@ -39,6 +39,8 @@ See privleap-conf.d(5).
 
 1: A config check failed, or privleapd crashed.
 
+2: An invalid command-line argument was given.
+
 Note that privleapd will usually not exit at all, as it is designed to run
 continuously in the background.
 

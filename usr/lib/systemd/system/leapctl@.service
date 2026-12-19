@@ -12,7 +12,7 @@ RemainAfterExit=true
 ExecStart=/usr/bin/leapctl --create %i
 ExecStop=/usr/bin/leapctl --destroy %i
 Restart=on-failure
-RestartPreventExitStatus=2
+RestartPreventExitStatus=2 3
 RestartSec=20
 
 [Install]

@@ -142,14 +142,47 @@ try:
     run_process.wait()
     exit_code = run_process.returncode
     if exit_code < 0:
-        exit_code = 1
+        ## Killed by a signal: report 128+signal per shell convention, so the
+        ## code privleapd passes to the client fits a byte and matches the
+        ## documented leaprun exit-code contract.
+        exit_code = 128 + (-exit_code)
 except Exception:
     sys.exit(255)
 
+def warn_teardown(step: str) -> None:
+    ## Best-effort warning written straight to fd 2 with os.write, NOT
+    ## print(file=sys.stderr). This sidesteps Python's stderr object entirely,
+    ## so a closed, replaced or absent stream can neither defer a flush error
+    ## onto the process exit code at interpreter shutdown (the buffered-stderr
+    ## "exit 120" case without -u) nor raise ValueError on a closed wrapper, and
+    ## a None sys.stderr cannot silently redirect the warning onto the action's
+    ## stdout. An unwritable fd 2 (closed, or a pipe whose reader is gone) just
+    ## raises OSError, which is swallowed -- forwarding the action's real exit
+    ## code is what matters, and it happens regardless.
+    message: bytes = (
+        f"privleap shim: PAM {step} failed after the action ran; "
+        "forwarding the action's exit code.\n"
+    ).encode()
+    try:
+        os.write(2, message)
+    except OSError:
+        pass
+
+
+## The action already ran and exit_code holds its real status. A PAM teardown
+## failure here must NOT overwrite that with 255 -- doing so would discard the
+## action's own exit code (including a success) and collide with leaprun's 255
+## "could not invoke the action" sentinel. Attempt each step independently so a
+## failed close_session still deletes the credentials reinitialized above
+## (as the open_session-failure path does), warn, and forward the action's
+## code. A PRE-run failure (the action never started) still exits 255.
 try:
     pam_obj.close_session(0)
+except Exception:
+    warn_teardown("session close")
+try:
     pam_obj.setcred(PAM.PAM_DELETE_CRED | PAM.PAM_SILENT)
 except Exception:
-    sys.exit(255)
+    warn_teardown("credential deletion")
 
 sys.exit(exit_code)
