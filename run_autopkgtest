@@ -189,7 +189,8 @@ run_autopkgtest() {
     safe-rm -f -- "${autopkgtest_tarball_path}"
   fi
 
-  if [ "${use_qemu}" = 'false' ] && ! [ -f "${autopkgtest_tarball_path}" ]; then
+  if { [ "${use_qemu}" = 'false' ] || [ "${delete_old_tarball}" = 'true' ]; } \
+    && ! [ -f "${autopkgtest_tarball_path}" ]; then
     create_autopkgtest_tarball
   fi
 
