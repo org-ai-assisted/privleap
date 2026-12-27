@@ -71,6 +71,15 @@ try:
 except Exception:
     sys.exit(255)
 
+## privleapd is protected from the OOM killer. Children inherit that, but an action
+## must not, or unrelated processes would be killed for the memory it uses.
+try:
+    oom_score_adj_path: Path = Path("/proc/self/oom_score_adj")
+    if int(oom_score_adj_path.read_text(encoding="ascii")) < 0:
+        oom_score_adj_path.write_text("0", encoding="ascii")
+except Exception:
+    sys.exit(255)
+
 ## privleapd uses a restrictive umask internally, but individual processes are
 ## expected to use a PAM-provided umask if set in PAM, or the default umask
 ## originally set on the privleapd process by systemd if no umask is set by
