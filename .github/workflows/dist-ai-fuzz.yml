@@ -88,11 +88,11 @@ jobs:
 
       - name: Checkout dist-ai (test suites + CI orchestrator)
         ## The suites, their runners, and the fuzz CI orchestrator live in
-        ## dist-ai; @master is the org's single source of truth.
+        ## dist-ai; @ai is the org's single source of truth.
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           repository: org-ai-assisted/dist-ai
-          ref: master
+          ref: ai
           path: .github/dist-ai
           persist-credentials: false
 
