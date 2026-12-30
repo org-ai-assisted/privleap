@@ -45,7 +45,9 @@ See privleap-conf.d(5).
 
 1: The requested operation failed.
 
-2: privleapd was requested to create a socket for a user, but the specified
+2: Invalid command-line usage.
+
+3: privleapd was requested to create a socket for a user, but the specified
 user is not permitted to have a comm socket.
 
 ## EXAMPLES

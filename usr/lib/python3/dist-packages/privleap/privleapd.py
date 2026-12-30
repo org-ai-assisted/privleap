@@ -41,6 +41,8 @@ from .privleap import (
     PrivleapCommServerResultExitcodeMsg,
     PrivleapCommServerResultStderrMsg,
     PrivleapCommServerResultStdoutMsg,
+    PrivleapCommServerStdinFreeMsg,
+    PrivleapCommServerStdinFullMsg,
     PrivleapCommServerTriggerErrorMsg,
     PrivleapCommServerTriggerMsg,
     PrivleapCommServerUnauthorizedMsg,
@@ -831,7 +833,7 @@ def check_client_ipc_msg(
         logging.error(
             "Received invalid message type '%s' from client run by "
             "account '%s'!",
-            type(comm_msg).__name__,
+            comm_msg.name,
             uid_to_username(comm_session.user_uid),
         )
         return True
@@ -839,8 +841,8 @@ def check_client_ipc_msg(
     return False
 
 
-## Probably no good way to simplify this
-# pylint: disable=too-many-branches, too-many-statements, too-many-locals
+## Probably no good way to simplify this.
+# pylint: disable=too-many-branches, too-many-statements, too-many-locals, too-many-return-statements
 def monitor_action_ipc(
     comm_session: PrivleapSession,
     running_action: PrivleapAction,
@@ -887,6 +889,7 @@ def monitor_action_ipc(
     assert listen_socket_info.term_notify_read_fd != 0
     epoll_obj.register(listen_socket_info.term_notify_read_fd, select.EPOLLIN)
 
+    # pylint: disable=too-many-nested-blocks
     try:
         stdout_done: bool = False
         stderr_done: bool = False
@@ -894,6 +897,7 @@ def monitor_action_ipc(
         stdin_buf: bytes = b""
         stdin_blocked: bool = False
         stdin_end_received: bool = False
+        client_stdin_suppressed: bool = False
 
         while not stdout_done or not stderr_done or not stdin_done:
             ready_fds: list[int] = [x[0] for x in epoll_obj.poll()]
@@ -938,6 +942,11 @@ def monitor_action_ipc(
                 if not stdin_done:
                     stdin_buf += ipc_check_rslt.stdin_bytes
 
+            if len(stdin_buf) > 1048576:  ## 1 MiB
+                ## Buffer is dangerously large, clients must not be allowed to
+                ## OOM the system via privleap. Bail.
+                return
+
             ## Note that we do not error out if an STDIN message is sent
             ## to an action that does not have StreamStdin=true set.
             ## leaprun doesn't know if an action supports stdin streaming
@@ -954,14 +963,43 @@ def monitor_action_ipc(
                 stderr_buf = action_process.stderr.read(1024)
             if not stdin_blocked and not stdin_done and stdin_buf != b"":
                 assert stdin_fileno is not None
+                ## Python's documentation seems to suggest a BlockingIOError
+                ## will be raised if not all data can be written, but in
+                ## practice this does not seem to happen and one needs to look
+                ## at write()'s return value to determine how much data was
+                ## written. Both methods are implemented here for safety.
                 try:
-                    action_process.stdin.write(stdin_buf)
+                    bytes_written: int = action_process.stdin.write(stdin_buf)
                     action_process.stdin.flush()
-                    stdin_buf = b""
+                    stdin_buf = stdin_buf[bytes_written:]
+                    if stdin_buf != b"":
+                        stdin_blocked = True
+                        if not client_stdin_suppressed:
+                            if not send_msg_safe(
+                                comm_session,
+                                PrivleapCommServerStdinFullMsg(),
+                            ):
+                                return
+                            client_stdin_suppressed = True
+                        epoll_obj.register(stdin_fileno, select.EPOLLOUT)
+                    elif client_stdin_suppressed:
+                        if not send_msg_safe(
+                            comm_session,
+                            PrivleapCommServerStdinFreeMsg(),
+                        ):
+                            return
+                        client_stdin_suppressed = False
                 except BlockingIOError as e:
                     if e.characters_written > 0:
                         stdin_buf = stdin_buf[e.characters_written :]
                     stdin_blocked = True
+                    if not client_stdin_suppressed:
+                        if not send_msg_safe(
+                            comm_session,
+                            PrivleapCommServerStdinFullMsg(),
+                        ):
+                            return
+                        client_stdin_suppressed = True
                     epoll_obj.register(stdin_fileno, select.EPOLLOUT)
                 except OSError:
                     ## Action probably closed stdin or terminated.
@@ -1025,7 +1063,11 @@ def monitor_action_ipc(
 
     send_msg_safe(
         comm_session,
-        PrivleapCommServerResultExitcodeMsg(action_process.returncode),
+        PrivleapCommServerResultExitcodeMsg(
+            PrivleapCommon.exit_status_from_returncode(
+                action_process.returncode
+            )
+        ),
     )
 
 
@@ -1928,7 +1970,7 @@ def main() -> NoReturn:
                 "for usage info",
                 file=sys.stderr,
             )
-            sys.exit(1)
+            sys.exit(2)
 
     if PrivleapdGlobal.check_config_mode:
         if not parse_config_files():

@@ -68,7 +68,7 @@ leapctl --reload
          user : The username or UID of the user account to create or destroy a
                 communication socket for."""
     )
-    cleanup_and_exit(1)
+    cleanup_and_exit(2)
 
 
 def generic_error(error_msg: str, exit_int: int = 1) -> NoReturn:
@@ -155,9 +155,11 @@ def handle_create_request(user_id: str) -> NoReturn:
             f"for account {repr(user_id)}!"
         )
     elif isinstance(control_msg, PrivleapControlServerDisallowedUserMsg):
+        ## Distinct from the usage-error code 2: a disallowed user is a policy
+        ## outcome, not a command-line error.
         generic_error(
             f"Account {repr(user_id)} is not permitted to have a comm socket!",
-            2,
+            3,
         )
     elif isinstance(
         control_msg, PrivleapControlServerExpectedDisallowedUserMsg
@@ -260,6 +262,10 @@ def main() -> NoReturn:
         print_usage()
     if control_action == "--reload" and control_user_id is not None:
         print_usage()
+    if control_action in ("--create", "--destroy") and control_user_id is None:
+        ## A missing user operand is a usage error (exit 2), not an internal
+        ## assertion failure further down.
+        print_usage()
 
     if control_user_id is not None:
         control_user_struct: pwd.struct_passwd | None = (
@@ -274,7 +280,8 @@ def main() -> NoReturn:
             if control_action != "--destroy":
                 generic_error(
                     f"Specified account {repr(control_user_id)} does "
-                    + "not exist."
+                    + "not exist.",
+                    2,
                 )
         else:
             control_user_id = str(control_user_struct.pw_name)

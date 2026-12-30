@@ -446,7 +446,8 @@ class PrivleapCommServerResultExitcodeMsg(PrivleapMsg):
     name = "RESULT_EXITCODE"
 
     def __init__(self, exit_code: int):
-        ## TODO: Consider bounding this to be between 0 and 255 inclusive.
+        ## Callers pass a conventional 0-255 exit status; the server normalizes
+        ## a signal death via PrivleapCommon.exit_status_from_returncode.
         self.exit_code: int = exit_code
 
     def serialize(self) -> bytes:
@@ -454,6 +455,31 @@ class PrivleapCommServerResultExitcodeMsg(PrivleapMsg):
             f"{self.name} {self.get_arg_count_lower_bound_chr()} "
             + f"{str(self.exit_code)}"
         ).encode("utf-8")
+
+
+class PrivleapCommServerStdinFullMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from server to client.
+
+    Warns the client that the action's stdin is blocked and the client will be
+    killed if it sends too much more data until the block clears.
+    """
+
+    name = "STDIN_FULL"
+
+
+class PrivleapCommServerStdinFreeMsg(PrivleapMsg):
+    """
+    Privleap message.
+
+    Sent from server to client.
+
+    Informs the client that the action's stdin is no longer blocked.
+    """
+
+    name = "STDIN_FREE"
 
 
 class PrivleapCommServerAuthorizedMsg(PrivleapMsg):
@@ -975,6 +1001,10 @@ class PrivleapSession:
             return PrivleapCommServerResultStderrMsg(blob)
         if msg_type_str == "RESULT_EXITCODE":
             return PrivleapCommServerResultExitcodeMsg(int(param_list[0]))
+        if msg_type_str == "STDIN_FULL":
+            return PrivleapCommServerStdinFullMsg()
+        if msg_type_str == "STDIN_FREE":
+            return PrivleapCommServerStdinFreeMsg()
         if msg_type_str == "AUTHORIZED":
             return PrivleapCommServerAuthorizedMsg(param_list)
         if msg_type_str == "UNAUTHORIZED":
@@ -1009,6 +1039,10 @@ class PrivleapSession:
                     raise ConnectionAbortedError("Connection locked up") from e
                 ## not self.is_server_side
                 continue
+            except BrokenPipeError as e:
+                raise ConnectionAbortedError(
+                    "Connection unexpectedly closed"
+                ) from e
             if msg_sent == 0:
                 raise ConnectionAbortedError("Connection unexpectedly closed")
             msg_payload_sent += msg_sent
@@ -1051,6 +1085,8 @@ class PrivleapSession:
                 PrivleapCommServerResultStdoutMsg,
                 PrivleapCommServerResultStderrMsg,
                 PrivleapCommServerResultExitcodeMsg,
+                PrivleapCommServerStdinFullMsg,
+                PrivleapCommServerStdinFreeMsg,
                 PrivleapCommServerAuthorizedMsg,
                 PrivleapCommServerUnauthorizedMsg,
                 PrivleapCommServerAccessCheckResultsEndMsg,
@@ -1300,7 +1336,9 @@ class PrivleapCommon:
     ## quickly to avoid this attack.
     socket_timeout: float = 0.1
     config_file_regex: re.Pattern[str] = re.compile(r"[-A-Za-z0-9_]+\.conf\Z")
-    user_name_regex: re.Pattern[str] = re.compile(r"[a-z_][-a-z0-9_]*\$?\Z")
+    user_name_regex: re.Pattern[str] = re.compile(
+        r"[a-zA-Z_][-a-zA-Z0-9_]*\$?\Z"
+    )
     uid_regex: re.Pattern[str] = re.compile(r"[0-9]+\Z")
     signal_name_regex: re.Pattern[str] = re.compile(r"[-A-Za-z0-9_.]+\Z")
     ## For each tuple, field 1 is the argument count lower bound, field 2 is
@@ -1327,10 +1365,25 @@ class PrivleapCommon:
         "RESULT_STDOUT": (0, 0, True),
         "RESULT_STDERR": (0, 0, True),
         "RESULT_EXITCODE": (1, 1, False),
+        "STDIN_FULL": (0, 0, False),
+        "STDIN_FREE": (0, 0, False),
         "AUTHORIZED": (1, 63, False),
         "UNAUTHORIZED": (1, 63, False),
         "ACCESS_CHECK_RESULTS_END": (0, 0, False),
     }
+
+    @staticmethod
+    def id_in_range(value: int) -> bool:
+        """
+        True only for a valid 32-bit uid_t/gid_t. 4294967295 is (uid_t)-1 /
+        INVALID_UID and must never be accepted as a real account; negatives
+        (how CPython surfaces (uid_t)-1 from a crafted passwd/group entry) and
+        values past the 32-bit range are rejected too. os.chown() reads -1 as
+        "leave owner unchanged", so a -1 slipping through silently leaves a
+        socket root-owned -- the invariant this enforces.
+        """
+
+        return 0 <= value <= 4294967294
 
     @staticmethod
     def validate_id(
@@ -1349,7 +1402,9 @@ class PrivleapCommon:
                 return True
         elif validate_type is PrivleapValidateType.USER_GROUP_UID:
             if PrivleapCommon.uid_regex.match(id_string):
-                return True
+                ## uid_regex matches digits only; range-check so a value past
+                ## uid_t max cannot pass as a valid UID.
+                return PrivleapCommon.id_in_range(int(id_string))
         elif validate_type is PrivleapValidateType.CONFIG_FILE:
             if PrivleapCommon.config_file_regex.match(id_string):
                 return True
@@ -1485,6 +1540,7 @@ class PrivleapCommon:
                             current_auth_group_ids = []
                             current_target_user_id = None
                             current_target_group_id = None
+                            current_stream_stdin = None
                     else:
                         first_header_parsed = True
 
@@ -1547,10 +1603,37 @@ class PrivleapCommon:
                                     user_id_struct.pw_uid
                                 )
                         else:
+                            ## A [persistent-users] account that does not
+                            ## resolve is a BROKEN security carve-out: the
+                            ## persistent socket cannot be created for it, so
+                            ## privleap FAILS CLOSED rather than load a config
+                            ## whose hardening hole is misconfigured -- a
+                            ## silently-absent persistent user would let
+                            ## functionality break while privleap ran on as
+                            ## normal. (Unlike [allowed-users] below, where a
+                            ## nonexistent account opens no hole and is
+                            ## tolerated.) Packages that ship a persistent-users
+                            ## conf create the account in their PREINST, before
+                            ## the conf is unpacked, so a correct install always
+                            ## has the account present at validation time.
+                            ## Distinguish a valid-but-nonexistent name/UID from
+                            ## a malformed value for a clearer error.
+                            if PrivleapCommon.validate_id(
+                                config_val,
+                                PrivleapValidateType.USER_GROUP_NAME,
+                            ) or PrivleapCommon.validate_id(
+                                config_val,
+                                PrivleapValidateType.USER_GROUP_UID,
+                            ):
+                                return (
+                                    f"{config_file}:{line_idx}:error:Requested "
+                                    f"persistent user account '{config_val}' "
+                                    f"does not exist"
+                                )
                             return (
-                                f"{config_file}:{line_idx}:error:"
-                                "Requested persistent user account "
-                                f"'{config_val}' does not exist"
+                                f"{config_file}:{line_idx}:error:Persistent "
+                                f"user '{config_val}' is not a valid user "
+                                f"name or UID"
                             )
                     else:
                         return (
@@ -1666,6 +1749,12 @@ class PrivleapCommon:
                             )
                     elif config_key == "StreamStdin":
                         config_val = config_val.lower()
+                        if current_stream_stdin is not None:
+                            return (
+                                f"{config_file}:{line_idx}:error:"
+                                f"Multiple 'StreamStdin' keys in action "
+                                f"'{current_action_name}'"
+                            )
                         if config_val == "true":
                             current_stream_stdin = True
                         elif config_val == "false":
@@ -1735,6 +1824,20 @@ class PrivleapCommon:
         )
 
     @staticmethod
+    def exit_status_from_returncode(returncode: int) -> int:
+        """
+        Converts a subprocess returncode into a conventional process exit
+        status in the range 0-255. A process killed by signal N has a negative
+        returncode (-N); map it to 128+N as a shell does, so the status fits
+        the single byte an exit code occupies instead of wrapping (e.g. a
+        SIGKILL'd action reports 137, not 247).
+        """
+
+        if returncode < 0:
+            return 128 + (-returncode)
+        return returncode
+
+    @staticmethod
     def find_bad_config_header(
         config_file: Path, target_header: str, msg: str
     ) -> str:
@@ -1780,10 +1883,21 @@ class PrivleapCommon:
                 except Exception:
                     return None
         else:  ## isinstance(user_id, int)
+            if not PrivleapCommon.id_in_range(user_id):
+                return None
             try:
                 user_info = pwd.getpwuid(user_id)
             except Exception:
                 return None
+
+        ## A crafted passwd entry can resolve -- by name or by uid -- to a
+        ## struct whose pw_uid/pw_gid is (uid_t)-1; reject it so os.chown()
+        ## never silently leaves a socket root-owned.
+        if user_info is not None and not (
+            PrivleapCommon.id_in_range(user_info.pw_uid)
+            and PrivleapCommon.id_in_range(user_info.pw_gid)
+        ):
+            return None
 
         return user_info
 
@@ -1813,10 +1927,18 @@ class PrivleapCommon:
                 except Exception:
                     return None
         else:  ## isinstance(group_id, int)
+            if not PrivleapCommon.id_in_range(group_id):
+                return None
             try:
                 group_info = grp.getgrgid(group_id)
             except Exception:
                 return None
+
+        ## Reject a resolved group carrying (gid_t)-1 (see normalize_user_id).
+        if group_info is not None and not PrivleapCommon.id_in_range(
+            group_info.gr_gid
+        ):
+            return None
 
         return group_info
 

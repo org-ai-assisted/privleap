@@ -40,20 +40,14 @@ export LC_ALL=C
 
 cd -- "${SRC}/privleap"
 
-## The base python (3.11) cannot parse privleap's 3.12+ f-strings. Use the
-## pinned portable CPython 3.12 the Dockerfile installed, FIRST on PATH, so
-## pyinstaller and its import analysis both run under 3.12 and the onefile
-## bundles a 3.12 interpreter. atheris + pyinstaller are the base's tools for
-## its own python; reinstall them for 3.12. sdnotify: privleapd (imported by the
-## authorization harness) imports it.
-##
-## FIXME: Upgrade to Python 3.13.5.
-##
-## FIXME: Pin the same versions of these packages as exist in Debian, for
-## higher test fidelity and to dodge supply chain attacks.
-export PATH="/opt/py312/bin:${PATH}"
-python3 -m pip install --quiet --upgrade pip
-python3 -m pip install --quiet pyinstaller atheris sdnotify
+## The Dockerfile installed the pinned portable CPython 3.13.5 + build toolchain
+## (pyinstaller, atheris) from dist-ai's shared installer. Put it FIRST on PATH so
+## pyinstaller and its import analysis run under 3.13.5 and the onefile bundles a
+## 3.13.5 interpreter. (The base 3.11 cannot parse privleap's PEP 701 f-strings.)
+## sdnotify is privleap-specific -- privleapd (imported by the authorization
+## harness) imports it; pinned to Debian Trixie (python-sdnotify 0.3.2).
+export PATH="/opt/python/bin:${PATH}"
+python3 -m pip install --quiet sdnotify==0.3.2
 
 ## Harnesses + corpus from the dist-ai clone the Dockerfile placed at $SRC/dist-ai.
 tests_dir="${SRC}/dist-ai/usr/share/privleap-tests"

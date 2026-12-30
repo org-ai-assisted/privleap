@@ -32,6 +32,8 @@ from .privleap import (
     PrivleapCommServerResultExitcodeMsg,
     PrivleapCommServerResultStderrMsg,
     PrivleapCommServerResultStdoutMsg,
+    PrivleapCommServerStdinFreeMsg,
+    PrivleapCommServerStdinFullMsg,
     PrivleapCommServerTriggerErrorMsg,
     PrivleapCommServerTriggerMsg,
     PrivleapCommServerUnauthorizedMsg,
@@ -57,6 +59,8 @@ class LeaprunGlobal:
     ) = None
     in_response_handler: bool = False
     terminate_session: bool = False
+    ## Signal that requested termination; the exit status is 128+this signal.
+    terminate_signal: int = signal.SIGINT
     user_uid: int = os.geteuid()
     comm_session: PrivleapSession | None = None
 
@@ -117,16 +121,23 @@ leaprun [-c|--check] [--user-override=USER [--user-override-fakeroot-only]] \\
         check if the user can trigger the action). If using -c or --check, up
         to 63 action names can be passed to check them all at once."""
     )
-    cleanup_and_exit(1)
+    cleanup_and_exit(2)
 
 
-def generic_error(error_msg: str) -> NoReturn:
+def generic_error(error_msg: str, exit_int: int = 255) -> NoReturn:
     """
     Prints an error, then cleans up and exits.
+
+    The default exit 255 is leaprun's "could not invoke the action" sentinel --
+    a connection, authorization, or protocol failure, i.e. leaprun could not
+    run the action at all. It is deliberately distinct from an action's own
+    forwarded exit code (which may itself be 1), following ssh's convention of
+    255 for "an error occurred" vs the remote command's own status. A genuine
+    usage error passes exit_int=2.
     """
 
     print(f"ERROR: {error_msg}", file=sys.stderr)
-    cleanup_and_exit(1)
+    cleanup_and_exit(exit_int)
 
 
 def unexpected_msg_error(comm_msg: PrivleapMsg) -> NoReturn:
@@ -139,7 +150,8 @@ def unexpected_msg_error(comm_msg: PrivleapMsg) -> NoReturn:
         file=sys.stderr,
     )
     print(comm_msg.serialize(), file=sys.stderr)
-    cleanup_and_exit(1)
+    ## Protocol failure: leaprun could not complete the action -- 255 sentinel.
+    cleanup_and_exit(255)
 
 
 def create_output_msg() -> None:
@@ -151,7 +163,8 @@ def create_output_msg() -> None:
         if not PrivleapCommon.validate_id(
             signal_name, PrivleapValidateType.SIGNAL_NAME
         ):
-            generic_error(f"Signal name {repr(signal_name)} is invalid!")
+            ## A malformed action name is a usage error, not an invoke failure.
+            generic_error(f"Signal name {repr(signal_name)} is invalid!", 2)
 
     ## TODO: Consider refactoring to remove skip_signal_name_validate.
     if LeaprunGlobal.check_mode:
@@ -241,9 +254,10 @@ def check_terminate_session() -> None:
             LeaprunGlobal.comm_session.send_msg(
                 PrivleapCommClientTerminateMsg()
             )
-            ## TODO: Why was 130 chosen as an exit code constant here? Is this
-            ## relied upon by anything else? This should be documented.
-            cleanup_and_exit(130)
+            ## Shell convention 128+signal for the signal that aborted us
+            ## (SIGINT -> 130, SIGTERM -> 143). Nothing else relies on the
+            ## value; it is leaprun's own exit status.
+            cleanup_and_exit(128 + LeaprunGlobal.terminate_signal)
         except Exception:
             generic_error("Could not send terminate message to privleapd!")
 
@@ -284,6 +298,8 @@ def monitor_action_ipc() -> NoReturn:
     stdin_fileno: int | None = (
         sys.stdin.fileno() if sys.stdin is not None else None
     )
+    stdin_blocked: bool = False
+    stdin_end_sent: bool = False
 
     if stdin_fileno is not None:
         os.set_blocking(stdin_fileno, False)
@@ -296,12 +312,12 @@ def monitor_action_ipc() -> NoReturn:
 
         ready_stream_list: list[int] = [x[0] for x in epoll_obj.poll(0.1)]
 
-        read_input: bool = False
+        finish_loop: bool = False
         comm_msg: PrivleapMsg | None = None
         if socket_fileno in ready_stream_list:
             try:
                 comm_msg = LeaprunGlobal.comm_session.get_msg()
-                read_input = True
+                finish_loop = True
             except Exception:
                 if processing_trigger:
                     generic_error(
@@ -313,7 +329,7 @@ def monitor_action_ipc() -> NoReturn:
                         "privleapd didn't return a valid message sequence!"
                     )
 
-        if stdin_fileno in ready_stream_list:
+        if stdin_fileno in ready_stream_list and stdin_buf == b"":
             ## We don't need to check if processing_trigger is True, because
             ## stdin_fileno is only registered with epoll_obj when
             ## processing_trigger is first set to True.
@@ -325,16 +341,23 @@ def monitor_action_ipc() -> NoReturn:
                 stdin_buf = sys.stdin.buffer.read(1024)
                 if stdin_buf == b"":
                     ## stdin closed or EOF received from tty.
-                    epoll_obj.unregister(stdin_fileno)
+                    if not stdin_blocked and not stdin_end_sent:
+                        epoll_obj.unregister(stdin_fileno)
                     send_stdin_end()
+                    stdin_end_sent = True
                 else:
-                    read_input = True
+                    finish_loop = True
             except OSError:
                 ## stdin closed?
-                epoll_obj.unregister(stdin_fileno)
+                if not stdin_blocked and not stdin_end_sent:
+                    epoll_obj.unregister(stdin_fileno)
                 send_stdin_end()
+                stdin_end_sent = True
 
-        if not read_input:
+        if stdin_buf != b"":
+            finish_loop = True
+
+        if not finish_loop:
             continue
 
         if comm_msg is not None:
@@ -352,9 +375,12 @@ def monitor_action_ipc() -> NoReturn:
                 unauth_signal_list = comm_msg.signal_name_list
                 if not LeaprunGlobal.check_mode:
                     ## When not running in check mode, UNAUTHORIZED is the
-                    ## last message the server will send.
+                    ## last message the server will send. The user is not
+                    ## permitted to run the action, so leaprun could not invoke
+                    ## it -- the 255 "could not invoke" sentinel, not 1 (which
+                    ## would collide with an action that itself exits 1).
                     print_auth_notice(auth_signal_list, unauth_signal_list)
-                    cleanup_and_exit(1)
+                    cleanup_and_exit(255)
 
             elif isinstance(comm_msg, PrivleapCommServerAuthorizedMsg):
                 if not LeaprunGlobal.check_mode:
@@ -386,6 +412,10 @@ def monitor_action_ipc() -> NoReturn:
                         + "'UNAUTHORIZED' message!"
                     )
                 print_auth_notice(auth_signal_list, unauth_signal_list)
+                ## Check mode (-c) reports the authorization QUERY result, not
+                ## an action run: 0 = every action authorized, 1 = at least one
+                ## is not. A failure to even ask exits 255 (generic_error), so
+                ## "unauthorized" (1) and "could not query" (255) stay distinct.
                 if len(unauth_signal_list) == 0:
                     cleanup_and_exit(0)
                 cleanup_and_exit(1)
@@ -416,13 +446,21 @@ def monitor_action_ipc() -> NoReturn:
                 ## Only now can we accept stdin and start streaming it to the
                 ## server.
                 if stdin_fileno is not None:
+                    ## It's not possible for stdin to be blocked yet as we
+                    ## haven't sent any stdin to the server, so we can skip
+                    ## checking stdin_blocked and stdin_end_sent here.
                     try:
                         epoll_obj.register(stdin_fileno, select.EPOLLIN)
                     except Exception:
                         ## stdin might be closed or provided by /dev/null.
                         send_stdin_end()
+                        stdin_end_sent = True
                 else:
                     send_stdin_end()
+                    ## Keep stdin_end_sent in sync with the other
+                    ## send_stdin_end() sites: a later STDIN_FULL/STDIN_FREE
+                    ## guards on it before asserting stdin_fileno is not None.
+                    stdin_end_sent = True
 
             elif isinstance(comm_msg, PrivleapCommServerResultStdoutMsg):
                 if not processing_trigger:
@@ -452,10 +490,36 @@ def monitor_action_ipc() -> NoReturn:
                     )
                 cleanup_and_exit(comm_msg.exit_code)
 
+            elif isinstance(comm_msg, PrivleapCommServerStdinFullMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned an 'STDIN_FULL' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                if not stdin_blocked and not stdin_end_sent:
+                    assert stdin_fileno is not None
+                    epoll_obj.unregister(stdin_fileno)
+                stdin_blocked = True
+
+            elif isinstance(comm_msg, PrivleapCommServerStdinFreeMsg):
+                if not processing_trigger:
+                    generic_error(
+                        "privleapd returned an 'STDIN_FREE' message before a "
+                        + "'TRIGGER' message!"
+                    )
+                stdin_blocked = False
+                if not stdin_blocked and not stdin_end_sent:
+                    assert stdin_fileno is not None
+                    try:
+                        epoll_obj.register(stdin_fileno, select.EPOLLIN)
+                    except Exception:
+                        send_stdin_end()
+                        stdin_end_sent = True
+
             else:
                 unexpected_msg_error(comm_msg)
 
-        if processing_trigger and stdin_buf != b"":
+        if processing_trigger and stdin_buf != b"" and not stdin_blocked:
             try:
                 LeaprunGlobal.comm_session.send_msg(
                     PrivleapCommClientStdinMsg(stdin_buf)
@@ -469,14 +533,18 @@ def monitor_action_ipc() -> NoReturn:
 def signal_handler(sig: int, frame: FrameType | None) -> None:
     """
     SIGINT / SIGTERM handler for aborting an operation.
+
+    The exit status follows the shell convention 128+signal (SIGINT -> 130,
+    SIGTERM -> 143).
     """
 
     if LeaprunGlobal.in_response_handler:
+        LeaprunGlobal.terminate_signal = sig
         LeaprunGlobal.terminate_session = True
     else:
         if sys.stdin is not None:
             os.set_blocking(sys.stdin.fileno(), True)
-        sys.exit(128)
+        sys.exit(128 + sig)
 
 
 def main() -> NoReturn:
@@ -500,8 +568,10 @@ def main() -> NoReturn:
                 override_user_str
             )
             if override_user_info is None:
+                ## A bad --user-override value is a usage error, not an
+                ## invoke failure.
                 generic_error(
-                    f"Account {repr(override_user_str)} does not exist!"
+                    f"Account {repr(override_user_str)} does not exist!", 2
                 )
         elif arg == "--user-override-fakeroot-only" and not end_of_options:
             override_user_fakeroot_only = True
@@ -509,6 +579,11 @@ def main() -> NoReturn:
             LeaprunGlobal.test_mode = True
         elif (arg == "--") and not end_of_options:
             end_of_options = True
+        elif arg.startswith("-") and not end_of_options:
+            ## An unrecognized option before "--" is a usage error (exit 2),
+            ## matching leaprun(8). An action name that begins with "-" must be
+            ## passed after "--" so it is not mistaken for an option.
+            generic_error(f"Unknown option {repr(arg)}!", 2)
         else:
             LeaprunGlobal.signal_name_list.append(arg)
 
@@ -521,9 +596,11 @@ def main() -> NoReturn:
         print_usage()
 
     if override_user_info is None and override_user_fakeroot_only:
+        ## Illegal option combination: a usage error (exit 2).
         generic_error(
             "'--user-override-fakeroot-only' is not legal without "
-            + "'--user-override=USER'!"
+            + "'--user-override=USER'!",
+            2,
         )
 
     if override_user_info is not None and (

@@ -321,9 +321,36 @@ def stop_privleapd_subprocess() -> None:
     PlTestGlobal.privleapd_running = False
 
 
+def use_setpriv_maybe(
+    command_data: list[str],
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
+) -> list[str]:
+    """
+    Adds a setpriv prefix to the provided command if setpriv_user is not None.
+    """
+
+    if setpriv_user is None:
+        return command_data
+    new_command_data: list[str] = [
+        "setpriv",
+        "--reuid",
+        setpriv_user,
+        "--regid",
+        setpriv_group if setpriv_group is not None else setpriv_user,
+        "--clear-groups",
+        "--",
+    ]
+    new_command_data.extend(command_data)
+    return new_command_data
+
+
+# pylint: disable=too-many-arguments, too-many-positional-arguments
 def assert_command_result(
     command_data: list[str],
     exit_code: int,
+    setpriv_user: str | None = None,
+    setpriv_group: str | None = None,
     stdout_data: bytes = b"",
     stderr_data: bytes = b"",
     filter_func: Callable[[bytes, bool], bytes] | None = None,
@@ -343,7 +370,9 @@ def assert_command_result(
         )
         sys.exit(1)
     test_result: subprocess.CompletedProcess[bytes] = subprocess.run(
-        command_data, check=False, capture_output=should_capture_output
+        use_setpriv_maybe(command_data, setpriv_user, setpriv_group),
+        check=False,
+        capture_output=should_capture_output,
     )
     logging.info("Ran command: %s", command_data)
     logging.info("Exit code: %s", test_result.returncode)
@@ -644,12 +673,12 @@ AuthorizedUsers=privleaptestone
 StreamStdin=true
 
 [action:test-ignore-stdin]
-Command=sleeep 1 && echo 'test-ignore-stdin'
+Command=sleep 1 && echo 'test-ignore-stdin'
 AuthorizedUsers=privleaptestone
 StreamStdin=true
 
 [action:test-flood]
-Command=openssl enc -chacha20 -pass pass:"test-flood" -nosalt </dev/zero 2>/dev/null | head -c262144
+Command=openssl enc -chacha20 -pass pass:test-flood -nosalt </dev/zero 2>/dev/null | head -c262144
 AuthorizedUsers=privleaptestone
 StreamStdin=true
 
@@ -751,6 +780,46 @@ AuthorizedUsers=privleaptestone
 [persistent-users]
 User=privleaptesttwo
 User=privleaptestthree
+"""
+    stream_stdin_good_config_file: str = """\
+[action:test-good-stream-stdin-one]
+Command=echo 'test-good-stream-stdin-one'
+AuthorizedUsers=privleaptestone
+StreamStdin=true
+
+[action:test-good-stream-stdin-two]
+Command=echo 'test-good-stream-stdin-two'
+AuthorizedUsers=privleaptestone
+StreamStdin=True
+
+[action:test-good-stream-stdin-three]
+Command=echo 'test-good-stream-stdin-three'
+AuthorizedUsers=privleaptestone
+StreamStdin=faLse
+
+[action:test-good-stream-stdin-four]
+Command=echo 'test-good-stream-stdin-four'
+AuthorizedUsers=privleaptestone
+StreamStdin=FALSE
+"""
+    stream_stdin_bad_one_config_file: str = """\
+[action:test-bad-stream-stdin-one]
+Command=echo 'test-bad-stream-stdin-one'
+AuthorizedUsers=privleaptestone
+StreamStdin=tru
+"""
+    stream_stdin_bad_two_config_file: str = """\
+[action:test-bad-stream-stdin-two]
+Command=echo 'test-bad-stream-stdin-two'
+AuthorizedUsers=privleaptestone
+StreamStdin=Flse
+"""
+    stream_stdin_bad_three_config_file: str = """\
+[action:test-bad-stream-stdin-three]
+Command=echo 'test-bad-stream-stdin-three'
+AuthorizedUsers=privleaptestone
+StreamStdin=True
+StreamStdin=False
 """
     privleaptestone_create_error: bytes = (
         b"ERROR: privleapd encountered an error while creating a comm "
@@ -943,28 +1012,36 @@ User=privleaptestthree
         b"ERROR: privleapd returned a 'RESULT_EXITCODE' message before a "
         + b"'TRIGGER' message!\n"
     )
+    privleapd_stdin_full_before_trigger = (
+        b"ERROR: privleapd returned an 'STDIN_FULL' message before a "
+        + b"'TRIGGER' message!\n"
+    )
+    privleapd_stdin_free_before_trigger = (
+        b"ERROR: privleapd returned an 'STDIN_FREE' message before a "
+        + b"'TRIGGER' message!\n"
+    )
     test_act_free_authorized: bytes = (
-        b"Account 'privleaptestone' (1002) is authorized to run action "
+        b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-free'.\n"
     )
     test_act_multi_auth: bytes = (
-        b"Account 'privleaptestone' (1002) is authorized to run action "
+        b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-free'.\n"
-        + b"Account 'privleaptestone' (1002) is authorized to run action "
+        + b"Account 'privleaptestone' (1001) is authorized to run action "
         + b"'test-act-grouppermit-userrestrict'.\n"
     )
     test_act_multi_unauth: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonsenseabc'.\n"
-        + b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        + b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonsensedef'.\n"
     )
     test_act_userrestrict_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-userrestrict'.\n"
     )
     test_act_grouprestrict_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-grouprestrict'.\n"
     )
     test_act_multiuser_permit_unauthorized: bytes = (
@@ -980,19 +1057,19 @@ User=privleaptestthree
         b"'test-act-multiuser-multigroup-permit'.\n"
     )
     test_act_nonexistent_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-nonexistent'.\n"
     )
     test_act_added1_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-added1'.\n"
     )
     test_act_added2_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-added2'.\n"
     )
     test_act_invalid_unauthorized: bytes = (
-        b"ERROR: Account 'privleaptestone' (1002) is unauthorized to run "
+        b"ERROR: Account 'privleaptestone' (1001) is unauthorized to run "
         + b"action 'test-act-invalid'.\n"
     )
     user_override_fakeroot_only_invalid = (
@@ -1000,21 +1077,19 @@ User=privleaptestthree
         + b"'--user-override=USER'!\n"
     )
     test_act_target_user: bytes = (
-        b"uid=1002(privleaptestone) gid=1002(privleaptestone) groups=1002("
+        b"uid=1001(privleaptestone) gid=1001(privleaptestone) groups=1001("
         + b"privleaptestone)\n"
     )
     test_act_target_group: bytes = (
-        b"uid=0(root) gid=1002(privleaptestone) "
-        + b"groups=1002(privleaptestone)\n"
+        b"uid=0(root) gid=1001(privleaptestone) "
+        + b"groups=1001(privleaptestone)\n"
     )
     test_act_target_user_and_group: bytes = (
-        b"uid=1002(privleaptestone) gid=0(root) groups=0(root)\n"
+        b"uid=1001(privleaptestone) gid=0(root) groups=0(root)\n"
     )
     test_act_rootdata: bytes = (
         b"/root\n"
         b"uid=0(root) gid=0(root) groups=0(root)\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"AUTOPKGTEST_NORMAL_USER=unshare\n"
         b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/root\n"
         b"LANG=C.UTF-8\n"
@@ -1023,7 +1098,7 @@ User=privleaptestthree
         b"MAIL=/var/mail/root\n"
         b"OLDPWD=/\n"
         b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
-        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PRIVLEAP_CALLER_UID=1001\n"
         b"PWD=/root\n"
         b"SHELL=/usr/bin/bash\n"
         b"USER=root\n"
@@ -1031,10 +1106,8 @@ User=privleaptestthree
     )
     test_act_userdata: bytes = (
         b"/home/privleaptestone\n"
-        b"uid=1002(privleaptestone) gid=1002(privleaptestone) "
-        b"groups=1002(privleaptestone)\n"
-        b"ADT_NORMAL_USER=unshare\n"
-        b"AUTOPKGTEST_NORMAL_USER=unshare\n"
+        b"uid=1001(privleaptestone) gid=1001(privleaptestone) "
+        b"groups=1001(privleaptestone)\n"
         b"DEBIAN_FRONTEND=noninteractive\n"
         b"HOME=/home/privleaptestone\n"
         b"LANG=C.UTF-8\n"
@@ -1043,7 +1116,7 @@ User=privleaptestthree
         b"MAIL=/var/mail/root\n"
         b"OLDPWD=/\n"
         b"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
-        b"PRIVLEAP_CALLER_UID=1002\n"
+        b"PRIVLEAP_CALLER_UID=1001\n"
         b"PWD=/home/privleaptestone\n"
         b"SHELL=/usr/bin/bash\n"
         b"USER=privleaptestone\n"
@@ -1239,6 +1312,12 @@ User=privleaptestthree
         + "for account 'privleaptestone'\n",
         "monitor_action_ipc: INFO: Action 'test-act-invalid-bash' requested "
         + "by account 'privleaptestone' completed\n",
+    ]
+    signal_then_access_check_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-act-noreturn' "
+        + "for account 'privleaptestone'\n",
+        "check_client_ipc_msg: ERROR: Received invalid message type "
+        + "'ACCESS_CHECK' from client run by account 'privleaptestone'!\n",
     ]
     send_valid_signal_and_bail_lines: list[str] = [
         "handle_signal_message: INFO: Triggered action 'test-act-free' "
@@ -1501,6 +1580,27 @@ User=privleaptestthree
         + "header 'unrecognized-header''\n",
         "main: CRITICAL: Failed initial config load!\n",
     ]
+    stream_stdin_bad_one_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_one.conf:4:error:"
+        + "'StreamStdin' value 'tru' in action 'test-bad-stream-stdin-one' "
+        + "is neither 'true' nor 'false''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
+    stream_stdin_bad_two_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_two.conf:4:error:"
+        + "'StreamStdin' value 'flse' in action 'test-bad-stream-stdin-two' "
+        + "is neither 'true' nor 'false''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
+    stream_stdin_bad_three_config_file_lines: list[str] = [
+        "parse_config_file: ERROR: Error parsing config: "
+        + "'/usr/lib/privleap/conf.d/stream_stdin_bad_three.conf:5:error:"
+        + "Multiple 'StreamStdin' keys in action "
+        + "'test-bad-stream-stdin-three''\n",
+        "main: CRITICAL: Failed initial config load!\n",
+    ]
     missing_auth_config_file_lines: list[str] = [
         "parse_config_file: ERROR: Error parsing config: "
         + "'/usr/lib/privleap/conf.d/missing_auth.conf:1:error:No "
@@ -1525,9 +1625,16 @@ User=privleaptestthree
         "handle_signal_message: INFO: Triggered action 'test-act-noreturn' "
         + "for account 'privleaptestone'\n",
         "check_client_ipc_msg: INFO: Action 'test-act-noreturn' "
-        + "prematurely terminated by account "
-        + "'privleaptestone'\n",
+        + "prematurely terminated by account 'privleaptestone'\n",
         "monitor_action_ipc: INFO: Action 'test-act-noreturn' requested by "
+        + "account 'privleaptestone' completed\n",
+    ]
+    leaprun_echoback_terminate_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-cat-root' "
+        + "for account 'privleaptestone'\n",
+        "check_client_ipc_msg: INFO: Action 'test-cat-root' prematurely "
+        + "terminated by account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root' requested by "
         + "account 'privleaptestone' completed\n",
     ]
     terminate_sent_first_lines: list[str] = [
@@ -1614,4 +1721,42 @@ User=privleaptestthree
         + "'test-act-deploy-local' for account 'privleaptestone'\n",
         "monitor_action_ipc: INFO: Action 'test-act-deploy-local' "
         + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_cat_root_slow_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root-slow' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_stdin_done_twice_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: ERROR: Second STDIN_END message received from "
+        + "account 'privleaptestone' while running action "
+        + "'test-cat-root-slow'!\n",
+    ]
+    test_stdin_after_stdin_done_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-slow' for account 'privleaptestone'\n",
+        "monitor_action_ipc: ERROR: STDIN message received from account "
+        + "'privleaptestone' while running action 'test-cat-root-slow' after "
+        + "STDIN_END was received!\n",
+    ]
+    test_cat_root_partial_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-cat-root-partial' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-cat-root-partial' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_ignore_stdin_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action "
+        + "'test-ignore-stdin' for account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-ignore-stdin' "
+        + "requested by account 'privleaptestone' completed\n",
+    ]
+    test_flood_success_lines: list[str] = [
+        "handle_signal_message: INFO: Triggered action 'test-flood' for "
+        + "account 'privleaptestone'\n",
+        "monitor_action_ipc: INFO: Action 'test-flood' requested by account "
+        + "'privleaptestone' completed\n",
     ]

@@ -19,6 +19,10 @@ ExecStart=/usr/bin/privleapd
 ExecReload=/usr/bin/leapctl --reload
 WatchdogSec=10s
 Restart=always
+OOMScoreAdjust=-1000
+## Actions run in this unit's cgroup. An action killed for its memory use must
+## not take privleapd down with it.
+OOMPolicy=continue
 
 ## No W^X hardening by design. privleapd must execute arbitrary applications
 ## with elevated permissions, even if those applications require W+X.

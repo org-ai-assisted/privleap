@@ -3,15 +3,20 @@
 ## Copyright (C) 2025 - 2025 ENCRYPTED SUPPORT LLC <adrelanos@whonix.org>
 ## See the file COPYING for copying conditions.
 
+## DPKG_MAINTSCRIPT_* provided by the dpkg maintainer-script environment
+# shellcheck disable=SC2154
+
+## style-ok: no-strict - Debian package maintainer script.
+
 if [ -f /usr/libexec/helper-scripts/pre.bsh ]; then
    source /usr/libexec/helper-scripts/pre.bsh
 fi
 
-set -e
+set -o errexit
 
 true "
 #####################################################################
-## INFO: BEGIN: $DPKG_MAINTSCRIPT_PACKAGE $DPKG_MAINTSCRIPT_NAME $@
+## INFO: BEGIN: ${DPKG_MAINTSCRIPT_PACKAGE} ${DPKG_MAINTSCRIPT_NAME} $*
 #####################################################################
 "
 
@@ -26,9 +31,9 @@ if [ "$1" = 'remove' ] || [ "$1" = 'purge' ]; then
   ## session results in a crash when deb-systemd-invoke attempts to (re)start
   ## privleapd at postinst runtime. Stop privleapd when uninstalled to prevent
   ## this from occurring.
-  if [ -d /run/systemd/system ] \
-    && [ -x "$(command -v systemctl)" ]; then
-    deb-systemd-invoke stop privleapd
+  if [ -d /run/systemd/system ]; then
+    ## Fails if the unit is not loaded, e.g. on purge after remove.
+    deb-systemd-invoke stop privleapd || true
   fi
 fi
 
@@ -40,7 +45,7 @@ fi
 
 true "
 #####################################################################
-## INFO: END  : $DPKG_MAINTSCRIPT_PACKAGE $DPKG_MAINTSCRIPT_NAME $@
+## INFO: END  : ${DPKG_MAINTSCRIPT_PACKAGE} ${DPKG_MAINTSCRIPT_NAME} $*
 #####################################################################
 "
 
